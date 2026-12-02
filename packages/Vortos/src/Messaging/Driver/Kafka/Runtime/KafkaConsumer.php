@@ -44,15 +44,11 @@ final class KafkaConsumer implements PollableConsumerInterface
     private bool $failed = false;
 
     /**
-     * How often to ask the broker for watermark offsets. queryWatermarkOffsets() is a blocking
-     * broker round-trip, so it must never run at poll cadence — at 500ms polls that would be ~120
-     * extra RPCs/minute/partition for a value that cannot meaningfully change faster than alerting
-     * can react to it.
+     * How often lag is reported. It is read from the client's statistics (KafkaStatistics), which
+     * the factory asks librdkafka to emit at this same interval — never from the broker: a lag
+     * sample must not make a blocking request, because in a shared loop every consumer waits on it.
      */
-    private const LAG_SAMPLE_INTERVAL_MS = 15_000;
-
-    /** Watermark/committed-offset queries are best-effort: a slow broker must not stall consumption. */
-    private const OFFSET_QUERY_TIMEOUT_MS = 1_000;
+    public const LAG_SAMPLE_INTERVAL_MS = 15_000;
 
     /**
      * Consecutive empty-assignment samples before this is treated as a detachment rather than a
@@ -92,7 +88,8 @@ final class KafkaConsumer implements PollableConsumerInterface
         private ?ConsumerLagReporter $lagReporter = null,
         private string $consumerGroup = '',
         private ?FlushableMetricsInterface $metricsFlusher = null,
-        private ?PartitionWatermarkReaderInterface $watermarkReader = null,
+        /** The offsets librdkafka already knows; lag is reported from these, without a broker request. */
+        private ?KafkaStatistics $statistics = null,
     ) {}
 
     public function consume(string $consumerName, callable $handler): void
@@ -227,8 +224,9 @@ final class KafkaConsumer implements PollableConsumerInterface
 
     /**
      * Emits the liveness counter, the assigned-partition gauge, and one lag gauge per partition.
-     * All metric semantics live in {@see ConsumerLagReporter}; this method only does the broker I/O
-     * and hands over scalars.
+     * All metric semantics live in {@see ConsumerLagReporter}; this method reads the client's own
+     * state (its assignment and {@see KafkaStatistics}) and hands over scalars. It makes no broker
+     * request: in a shared loop, every consumer would wait on one.
      *
      * Wholly best-effort: any broker or extension failure is swallowed after a debug log. Monitoring
      * must never be able to stop the thing it monitors — an exception escaping here would kill the
@@ -256,19 +254,28 @@ final class KafkaConsumer implements PollableConsumerInterface
 
             $this->noteHealthyAssignment($consumerName);
 
-            $committed = $this->rdConsumer->getCommittedOffsets($assignment, self::OFFSET_QUERY_TIMEOUT_MS);
+            // From the client's own statistics: no request is made, so a slow or busy broker can
+            // never hold up the loop this runs in. A partition with no reading yet is skipped —
+            // no sample beats a wrong one.
+            if ($this->statistics === null) {
+                return;
+            }
 
-            foreach ($committed as $topicPartition) {
-                $topic = $topicPartition->getTopic();
+            foreach ($assignment as $topicPartition) {
+                $topic     = $topicPartition->getTopic();
                 $partition = $topicPartition->getPartition();
+                $committed = $this->statistics->committedOffset($topic, $partition);
+                if ($committed === null) {
+                    continue;
+                }
 
                 $this->lagReporter->reportPartitionLag(
                     $consumerName,
                     $this->consumerGroup,
                     $topic,
                     $partition,
-                    $topicPartition->getOffset(),
-                    $this->watermarkReader?->highWatermark($topic, $partition, self::OFFSET_QUERY_TIMEOUT_MS),
+                    $committed,
+                    $this->statistics->highWatermark($topic, $partition),
                 );
             }
         } catch (Throwable $e) {

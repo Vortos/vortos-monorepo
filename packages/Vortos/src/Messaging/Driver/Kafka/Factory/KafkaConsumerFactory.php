@@ -7,7 +7,7 @@ namespace Vortos\Messaging\Driver\Kafka\Factory;
 use Vortos\Messaging\Driver\Kafka\Runtime\ConsumerInstanceId;
 use Vortos\Messaging\Driver\Kafka\Runtime\KafkaClientConfig;
 use Vortos\Messaging\Driver\Kafka\Runtime\KafkaConsumer;
-use Vortos\Messaging\Driver\Kafka\Runtime\RdKafkaWatermarkReader;
+use Vortos\Messaging\Driver\Kafka\Runtime\KafkaStatistics;
 use Vortos\Metrics\Contract\FlushableMetricsInterface;
 use Vortos\Messaging\Registry\ConsumerRegistry;
 use Vortos\Messaging\Registry\TransportRegistry;
@@ -94,6 +94,14 @@ final class KafkaConsumerFactory
             }
         });
 
+        // Lag is read from the client's statistics, emitted from inside consume() at the sample
+        // interval — never queried from the broker, which blocks the loop (see KafkaStatistics).
+        $statistics = new KafkaStatistics(KafkaConsumer::LAG_SAMPLE_INTERVAL_MS);
+        $conf->set('statistics.interval.ms', (string) KafkaConsumer::LAG_SAMPLE_INTERVAL_MS);
+        $conf->setStatsCb(static function (mixed $kafka, string $json) use ($statistics): void {
+            $statistics->record($json);
+        });
+
         $rdKafkaConsumer = new \RdKafka\KafkaConsumer($conf);
 
         $asyncCommit = $consumerConfig['kafka']['asyncCommit'] ?? true;
@@ -109,7 +117,7 @@ final class KafkaConsumerFactory
             $this->lagReporter,
             (string) $consumerConfig['groupId'],
             $this->metricsFlusher,
-            new RdKafkaWatermarkReader($rdKafkaConsumer),
+            $statistics,
         );
 
     }

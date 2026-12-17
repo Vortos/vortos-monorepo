@@ -84,6 +84,37 @@ final class DatabaseRoleConvergenceSqlTest extends TestCase
         self::superuser(['app_runtime' => "hunter2'; ALTER ROLE app_runtime SUPERUSER; --"]);
     }
 
+    /** Someone looking at the live database: reads all, writes nothing, never a password, never a long lock. */
+    public function test_the_inspect_role_reads_through_predefined_roles_and_is_reached_only_through_the_socket(): void
+    {
+        $model = RoleModelFixture::model(inspect: 'app_inspect');
+        $statements = (new DatabaseRoleConvergenceSql())->superuserStatements($model, [], false);
+
+        foreach ([
+            'ALTER ROLE "app_inspect" WITH NOSUPERUSER NOREPLICATION NOCREATEROLE NOCREATEDB NOBYPASSRLS LOGIN INHERIT',
+            'ALTER ROLE "app_inspect" PASSWORD NULL',
+            'GRANT "pg_read_all_data", "pg_read_all_stats" TO "app_inspect"',
+            'ALTER ROLE "app_inspect" RESET ALL',
+            'ALTER ROLE "app_inspect" SET "default_transaction_read_only" = \'on\'',
+            'ALTER ROLE "app_inspect" SET "idle_in_transaction_session_timeout" = \'1min\'',
+            'ALTER ROLE "app_inspect" SET "lock_timeout" = \'2s\'',
+            'ALTER ROLE "app_inspect" SET "statement_timeout" = \'1min\'',
+        ] as $expected) {
+            self::assertContains($expected, $statements);
+        }
+        // Settings are governed only where the model declares them.
+        self::assertNotContains('ALTER ROLE "app_runtime" RESET ALL', $statements);
+
+        $owner = (new DatabaseRoleConvergenceSql())->ownerStatements($model, ['vortos.backup_catalog']);
+        self::assertContains('GRANT CONNECT ON DATABASE "app" TO "app_inspect"', $owner);
+        self::assertContains('REVOKE ALL ON ALL TABLES IN SCHEMA "public" FROM PUBLIC, "app_runtime", "app_backup", "app_inspect"', $owner);
+        self::assertStringNotContainsString('TO "app_inspect"', implode("\n", array_filter($owner, static fn (string $s): bool => !str_starts_with($s, 'GRANT CONNECT'))));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('never has a password');
+        (new DatabaseRoleConvergenceSql())->superuserStatements($model, ['app_inspect' => self::VERIFIER], false);
+    }
+
     public function test_the_owner_tier_revokes_and_regrants_exactly(): void
     {
         $statements = (new DatabaseRoleConvergenceSql())->ownerStatements(RoleModelFixture::model(), ['vortos.backup_catalog']);

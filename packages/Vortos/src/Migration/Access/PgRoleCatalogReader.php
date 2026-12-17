@@ -44,6 +44,19 @@ final class PgRoleCatalogReader implements RoleCatalogReaderInterface
             ];
         }
 
+        // Role-wide settings only (ALTER ROLE … SET), not per-database ones: that is where the model puts them.
+        $roleSettings = [];
+        foreach ($this->connection->fetchAllAssociative(
+            "SELECT r.rolname, s.setting
+               FROM pg_catalog.pg_roles r
+               CROSS JOIN LATERAL unnest(r.rolconfig) AS s(setting)
+              WHERE r.rolname !~ '^pg_'
+              ORDER BY 1, 2",
+        ) as $r) {
+            [$name, $value] = array_pad(explode('=', (string) $r['setting'], 2), 2, '');
+            $roleSettings[(string) $r['rolname']][$name] = $value;
+        }
+
         $memberships = [];
         foreach ($this->connection->fetchAllAssociative(
             "SELECT u.rolname AS member, m.rolname AS granted
@@ -203,6 +216,7 @@ final class PgRoleCatalogReader implements RoleCatalogReaderInterface
             ownerDefaultPrivileges: $defaults,
             backupCatalogAccess: $backupCatalogAccess,
             superuserClientConnections: $superuserClientConnections,
+            roleSettings: $roleSettings,
         );
     }
 

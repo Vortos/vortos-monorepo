@@ -62,7 +62,7 @@ final class DatabaseRoleConvergenceIntegrationTest extends TestCase
 
         $admin = $this->connect($this->server['user'], $this->server['password'], 'postgres');
         $admin->executeStatement('DROP DATABASE IF EXISTS ' . self::DATABASE . ' WITH (FORCE)');
-        foreach (array_keys(self::PASSWORDS) as $role) {
+        foreach ([...array_keys(self::PASSWORDS), 'it_inspect'] as $role) {
             $admin->executeStatement(sprintf('DROP ROLE IF EXISTS %s', $role));
         }
         $admin->executeStatement('CREATE DATABASE ' . self::DATABASE);
@@ -99,6 +99,7 @@ final class DatabaseRoleConvergenceIntegrationTest extends TestCase
             runtime: new DatabaseRoleName('it_runtime'),
             backup: new DatabaseRoleName('it_backup'),
             backupWritableModules: ['Backup'],
+            inspect: new DatabaseRoleName('it_inspect'),
         );
     }
 
@@ -150,6 +151,25 @@ final class DatabaseRoleConvergenceIntegrationTest extends TestCase
         $backup->executeStatement('CHECKPOINT');
         self::assertGreaterThanOrEqual(0, (int) $backup->fetchOne('SELECT count(*) FROM pg_file_settings'));
 
+        // The inspect role reads every row, including tables created after the grants ran, and writes nothing.
+        $boot = $this->bootstrap();
+        $boot->executeStatement('SET ROLE it_inspect');
+        self::assertSame(3, (int) $boot->fetchOne('SELECT count(*) FROM vortos.audit_events'));
+        self::assertSame(1, (int) $boot->fetchOne('SELECT count(*) FROM vortos.added_later'));
+        $this->assertRefused($boot, 'INSERT INTO public.ledger (amount) VALUES (4)', 'permission denied');
+        $this->assertRefused($boot, "UPDATE vortos.backup_catalog SET store_key = 'x'", 'permission denied');
+        $this->assertRefused($boot, 'CREATE TABLE public.shadow (id int)', 'permission denied');
+        $this->assertRefused($boot, "SELECT nextval('public.reference_numbers')", 'permission denied');
+        $boot->executeStatement('RESET ROLE');
+        $boot->close();
+        // No password: a network login is refused whatever is offered.
+        try {
+            $this->connect('it_inspect', 'anything')->fetchOne('SELECT 1');
+            self::fail('The inspect role logged in over the network.');
+        } catch (\Doctrine\DBAL\Exception $e) {
+            self::assertStringContainsString('authentication failed', $e->getMessage());
+        }
+
         // The owner-tier grants for the table added later run as the deploy runs them.
         $grant = new CommandTester(new DatabaseRolesGrantCommand($owner, new DatabaseRoleConvergenceSql(), RoleModelFixture::tables(['vortos.backup_catalog']), new DeclaredDatabaseRoles($this->model->toArray())));
         self::assertSame(0, $grant->execute([]));
@@ -164,12 +184,14 @@ final class DatabaseRoleConvergenceIntegrationTest extends TestCase
 
         // A hand-applied escalation is caught.
         $boot = $this->bootstrap();
+        $boot->executeStatement('ALTER ROLE it_inspect SET default_transaction_read_only = off');
         $boot->executeStatement('ALTER ROLE it_runtime BYPASSRLS');
         $boot->executeStatement('GRANT TRUNCATE ON public.ledger TO it_runtime');
         $boot->close();
         $lines = array_map(static fn (DatabaseRoleViolation $v): string => sprintf('%s %s %s: %s', $v->kind->value, $v->role, $v->subject, $v->detail), $this->inspect($backup)->violations);
         self::assertSame([
             'role_attribute it_runtime runtime role: is BYPASSRLS, must be NOBYPASSRLS',
+            'role_setting it_inspect setting default_transaction_read_only: is off, must be on',
             'excess_privilege it_runtime table public.ledger: has TRUNCATE',
         ], $lines);
 

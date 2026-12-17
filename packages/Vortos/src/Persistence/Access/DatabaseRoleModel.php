@@ -22,11 +22,16 @@ namespace Vortos\Persistence\Access;
  *  - {@see $backup}    the backup node: REPLICATION only if {@see $backupReplication} (pg_basebackup), BYPASSRLS + pg_read_all_data (a logical dump
  *                      must see every row), the monitoring and CHECKPOINT roles its probes and waker use, and write
  *                      access ONLY to the tables of {@see $backupWritableModules}.
+ *  - {@see $inspect}   optional: a person looking at the live database. Reads every table (pg_read_all_data) and
+ *                      other sessions' activity (pg_read_all_stats), writes nothing, runs every transaction read-only
+ *                      under short timeouts, and has no password — reachable only through the server's local socket,
+ *                      so looking never needs the break-glass superuser.
  *  - {@see $bootstrapSuperuser} the initdb role. It stays SUPERUSER as the break-glass account reached through the
  *                      server's local socket; no client may connect to it over the network.
  *
- * Every field is required: which schemas are governed and which modules the backup node writes are decisions,
- * not omissions. `$backup` is nullable only as an explicit statement that no backup node connects.
+ * Which schemas are governed and which modules the backup node writes are decisions, not omissions, so they are
+ * required. `$backup` is nullable only as an explicit statement that no backup node connects; `$inspect` is null
+ * when nobody inspects the live database without the superuser.
  */
 final readonly class DatabaseRoleModel
 {
@@ -46,6 +51,7 @@ final readonly class DatabaseRoleModel
         public ?DatabaseRoleName $backup,
         public array $backupWritableModules,
         public bool $backupReplication = true,
+        public ?DatabaseRoleName $inspect = null,
     ) {
         if (preg_match('/^[a-z_][a-z0-9_]{0,62}$/', $database) !== 1) {
             throw new \InvalidArgumentException(sprintf('The database name must match ^[a-z_][a-z0-9_]{0,62}$, got "%s".', $database));
@@ -64,11 +70,11 @@ final readonly class DatabaseRoleModel
             }
         }
 
-        $names = array_map(static fn (?DatabaseRoleName $n): ?string => $n?->value, [$bootstrapSuperuser, $owner, $runtime, $backup]);
+        $names = array_map(static fn (?DatabaseRoleName $n): ?string => $n?->value, [$bootstrapSuperuser, $owner, $runtime, $backup, $inspect]);
         $present = array_values(array_filter($names, static fn (?string $n): bool => $n !== null));
         if (\count(array_unique($present)) !== \count($present)) {
             throw new \InvalidArgumentException(sprintf(
-                'The bootstrap, owner, runtime and backup roles must be four distinct roles, got [%s]: sharing one role between audiences is the defect this model removes.',
+                'The bootstrap, owner, runtime, backup and inspect roles must be distinct roles, got [%s]: sharing one role between audiences is the defect this model removes.',
                 implode(', ', $present),
             ));
         }
@@ -90,7 +96,7 @@ final readonly class DatabaseRoleModel
         }
     }
 
-    /** @return array{database: string, schemas: list<string>, bootstrap_superuser: string, owner: string, runtime: string, backup: string|null, backup_writable_modules: list<string>, backup_replication: bool} */
+    /** @return array{database: string, schemas: list<string>, bootstrap_superuser: string, owner: string, runtime: string, backup: string|null, backup_writable_modules: list<string>, backup_replication: bool, inspect: string|null} */
     public function toArray(): array
     {
         return [
@@ -102,6 +108,7 @@ final readonly class DatabaseRoleModel
             'backup' => $this->backup?->value,
             'backup_writable_modules' => $this->backupWritableModules,
             'backup_replication' => $this->backupReplication,
+            'inspect' => $this->inspect?->value,
         ];
     }
 
@@ -126,6 +133,7 @@ final readonly class DatabaseRoleModel
             backup: $data['backup'] === null ? null : new DatabaseRoleName((string) $data['backup']),
             backupWritableModules: array_values((array) $data['backup_writable_modules']),
             backupReplication: (bool) ($data['backup_replication'] ?? true),
+            inspect: isset($data['inspect']) ? new DatabaseRoleName((string) $data['inspect']) : null,
         );
     }
 }

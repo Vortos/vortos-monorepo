@@ -114,6 +114,19 @@ final class DatabaseRoleConformanceInspector
             foreach (array_diff($kind->memberships(), $member) as $missing) {
                 $violations[] = new DatabaseRoleViolation(DatabaseRoleViolationKind::RoleMembership, $role->value, 'membership ' . $missing, 'is not a member, must be');
             }
+
+            if ($kind->settings() !== []) {
+                $actualSettings = $snapshot->roleSettings[$role->value] ?? [];
+                foreach ($kind->settings() as $setting => $value) {
+                    $has = $actualSettings[$setting] ?? null;
+                    if ($has !== $value) {
+                        $violations[] = new DatabaseRoleViolation(DatabaseRoleViolationKind::RoleSetting, $role->value, 'setting ' . $setting, sprintf('is %s, must be %s', $has ?? 'unset', $value));
+                    }
+                }
+                foreach (array_diff_key($actualSettings, $kind->settings()) as $setting => $value) {
+                    $violations[] = new DatabaseRoleViolation(DatabaseRoleViolationKind::RoleSetting, $role->value, 'setting ' . $setting, sprintf('is %s, must be unset', $value));
+                }
+            }
         }
 
         foreach ($snapshot->roles as $name => $attributes) {
@@ -139,6 +152,9 @@ final class DatabaseRoleConformanceInspector
         $expected = [$model->runtime->value => DatabaseRolePrivileges::DATABASE_CONNECT];
         if ($model->backup !== null) {
             $expected[$model->backup->value] = DatabaseRolePrivileges::DATABASE_CONNECT;
+        }
+        if ($model->inspect !== null) {
+            $expected[$model->inspect->value] = DatabaseRolePrivileges::DATABASE_CONNECT;
         }
         $this->compare($model, $subject, $snapshot->databasePrivileges, $expected, $violations);
     }

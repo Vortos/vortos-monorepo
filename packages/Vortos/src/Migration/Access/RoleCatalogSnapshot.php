@@ -25,6 +25,7 @@ final readonly class RoleCatalogSnapshot
      * @param array<string, array{tables: array<string, list<string>>, sequences: array<string, list<string>>}> $ownerDefaultPrivileges schema => grantee => privileges
      * @param array{fileSettingsView: bool, fileSettingsFunction: bool}|null $backupCatalogAccess null when no backup role exists
      * @param int|null $superuserClientConnections null when this connection cannot see other sessions
+     * @param array<string, array<string, string>> $roleSettings role => setting => value, from ALTER ROLE … SET (pg_roles.rolconfig)
      */
     public function __construct(
         public string $currentDatabase,
@@ -38,5 +39,6 @@ final readonly class RoleCatalogSnapshot
         public array $ownerDefaultPrivileges,
         public ?array $backupCatalogAccess,
         public ?int $superuserClientConnections,
+        public array $roleSettings = [],
     ) {}
 }

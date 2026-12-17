@@ -59,9 +59,24 @@ final class DatabaseRoleModelTest extends TestCase
     public function test_one_role_serving_two_audiences_is_refused(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('four distinct roles');
+        $this->expectExceptionMessage('must be distinct roles');
 
         self::model(runtime: 'app_owner');
+    }
+
+    public function test_the_inspect_role_is_optional_distinct_and_round_trips(): void
+    {
+        self::assertNull(self::model()->inspect);
+        $legacy = self::model()->toArray();
+        unset($legacy['inspect']);
+        self::assertNull(DatabaseRoleModel::fromArray($legacy)->inspect, 'a declaration written before the inspect role existed still loads');
+
+        $model = new DatabaseRoleModel('app', ['public'], new DatabaseRoleName('boot'), new DatabaseRoleName('o'), new DatabaseRoleName('r'), new DatabaseRoleName('b'), [], inspect: new DatabaseRoleName('look'));
+        self::assertEquals($model, DatabaseRoleModel::fromArray($model->toArray()));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('must be distinct roles');
+        new DatabaseRoleModel('app', ['public'], new DatabaseRoleName('boot'), new DatabaseRoleName('o'), new DatabaseRoleName('r'), new DatabaseRoleName('b'), [], inspect: new DatabaseRoleName('r'));
     }
 
     /** @return iterable<string, array{string}> */

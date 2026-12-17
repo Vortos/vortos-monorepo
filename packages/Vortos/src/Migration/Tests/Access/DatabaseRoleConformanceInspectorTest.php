@@ -47,6 +47,31 @@ final class DatabaseRoleConformanceInspectorTest extends TestCase
         self::assertTrue($report->connectionsChecked);
     }
 
+    public function test_the_inspect_role_is_held_to_its_memberships_settings_and_connect_only(): void
+    {
+        $model = RoleModelFixture::model(inspect: 'app_inspect');
+        self::assertSame([], self::lines(self::inspect(RoleModelFixture::conformingWithInspect(), $model)));
+
+        $drifted = RoleModelFixture::conformingWithInspect();
+        $drifted['memberships']['app_inspect'] = ['pg_read_all_data', 'pg_write_all_data'];
+        $drifted['roleSettings']['app_inspect']['default_transaction_read_only'] = 'off';
+        unset($drifted['roleSettings']['app_inspect']['statement_timeout']);
+        $drifted['roleSettings']['app_inspect']['search_path'] = 'public';
+        $drifted['databasePrivileges']['app_inspect'] = ['CONNECT', 'CREATE'];
+
+        self::assertSame([
+            'role_membership app_inspect membership pg_write_all_data: is a member, must not be',
+            'role_membership app_inspect membership pg_read_all_stats: is not a member, must be',
+            'role_setting app_inspect setting default_transaction_read_only: is off, must be on',
+            'role_setting app_inspect setting statement_timeout: is unset, must be 1min',
+            'role_setting app_inspect setting search_path: is public, must be unset',
+            'excess_privilege app_inspect database app: has CREATE',
+        ], self::lines(self::inspect($drifted, $model)));
+
+        // Not declared: a login role by that name is an undeclared role, as before.
+        self::assertContains('undeclared_role app_inspect undeclared role: can log in', self::lines(self::inspect(RoleModelFixture::conformingWithInspect())));
+    }
+
     public function test_a_backup_role_still_holding_replication_it_no_longer_needs_is_a_violation(): void
     {
         $report = self::inspect(RoleModelFixture::conforming(), RoleModelFixture::model(backupReplication: false));

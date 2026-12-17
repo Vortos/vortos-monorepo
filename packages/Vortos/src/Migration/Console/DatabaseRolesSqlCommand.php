@@ -28,6 +28,8 @@ use Vortos\Persistence\Access\DeclaredDatabaseRoles;
  * `--keep-passwords` must say that no password changes. There is no middle: a model half-applied with some roles
  * unable to log in is an outage. Only SCRAM verifiers are printed.
  *
+ * The inspect role, when declared, takes no credential file: the SQL clears its password on every run.
+ *
  * Exit code: 0 = rendered, 2 = refused (nothing printed).
  */
 #[AsCommand(name: 'vortos:database:roles:sql', description: 'Print the SQL that converges the database to the declared least-privilege role model.')]
@@ -120,6 +122,9 @@ final class DatabaseRolesSqlCommand extends Command
         foreach ($given as $entry) {
             [$kindName, $path] = array_pad(explode(':', $entry, 2), 2, '');
             $kind = DatabaseRoleKind::tryFrom($kindName);
+            if ($kind === DatabaseRoleKind::Inspect) {
+                throw new \InvalidArgumentException('The inspect role has no password: it is reached only through the local socket.');
+            }
             if ($kind === null || $kind === DatabaseRoleKind::Bootstrap || $path === '' || isset($files[$kind->value])) {
                 throw new \InvalidArgumentException(sprintf('Invalid --credentials entry for "%s": use owner|runtime|backup:<path>, each once.', $kindName));
             }

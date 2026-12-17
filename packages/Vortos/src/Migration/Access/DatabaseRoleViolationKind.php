@@ -11,6 +11,8 @@ enum DatabaseRoleViolationKind: string
     case RoleMissing = 'role_missing';
     /** A role attribute (SUPERUSER, BYPASSRLS, REPLICATION, CREATEROLE, CREATEDB, LOGIN) differs from the model. */
     case RoleAttribute = 'role_attribute';
+    /** A setting a declared role's sessions start with (ALTER ROLE … SET) differs from the model. */
+    case RoleSetting = 'role_setting';
     /** A declared role is a member of a role the model does not grant it, or lacks one it does. */
     case RoleMembership = 'role_membership';
     /** A role the model does not declare can log in, or holds SUPERUSER. */

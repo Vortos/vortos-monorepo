@@ -37,7 +37,7 @@ final class DatabaseRoleConvergenceSql
         $owner = $model->owner->value;
         $sql = ["SET lock_timeout = '2s'"];
 
-        foreach ([DatabaseRoleKind::Owner, DatabaseRoleKind::Runtime, DatabaseRoleKind::Backup] as $kind) {
+        foreach ([DatabaseRoleKind::Owner, DatabaseRoleKind::Runtime, DatabaseRoleKind::Backup, DatabaseRoleKind::Inspect] as $kind) {
             $role = $kind->roleIn($model);
             if ($role === null) {
                 continue;
@@ -54,7 +54,13 @@ final class DatabaseRoleConvergenceSql
             }
             $sql[] = sprintf('ALTER ROLE %s WITH %s INHERIT', self::ident($role->value), implode(' ', $attributes));
 
-            if (isset($verifiers[$role->value])) {
+            if ($kind === DatabaseRoleKind::Inspect) {
+                if (isset($verifiers[$role->value])) {
+                    throw new \InvalidArgumentException(sprintf('The inspect role "%s" never has a password: it is reached only through the local socket.', $role->value));
+                }
+                // On every run, not once: a password set by hand would let it in over the network.
+                $sql[] = sprintf('ALTER ROLE %s PASSWORD NULL', self::ident($role->value));
+            } elseif (isset($verifiers[$role->value])) {
                 if (preg_match('#^SCRAM-SHA-256\$\d+:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$#', $verifiers[$role->value]) !== 1) {
                     throw new \InvalidArgumentException(sprintf('The password for role "%s" must be a SCRAM-SHA-256 verifier, never a password.', $role->value));
                 }
@@ -70,6 +76,13 @@ final class DatabaseRoleConvergenceSql
             );
             if ($kind->memberships() !== []) {
                 $sql[] = sprintf('GRANT %s TO %s', implode(', ', array_map(self::ident(...), $kind->memberships())), self::ident($role->value));
+            }
+            if ($kind->settings() !== []) {
+                // Exactly the declared settings: whatever else was set on the role goes first.
+                $sql[] = sprintf('ALTER ROLE %s RESET ALL', self::ident($role->value));
+                foreach ($kind->settings() as $setting => $value) {
+                    $sql[] = sprintf('ALTER ROLE %s SET %s = %s', self::ident($role->value), self::ident($setting), self::literal($value));
+                }
             }
             if ($kind === DatabaseRoleKind::Backup) {
                 foreach (DatabaseRolePrivileges::BACKUP_CATALOG_GRANTS as $grant) {
@@ -173,6 +186,7 @@ final class DatabaseRoleConvergenceSql
         $owner = self::ident($model->owner->value);
         $runtime = self::ident($model->runtime->value);
         $backup = $model->backup === null ? null : self::ident($model->backup->value);
+        $inspect = $model->inspect === null ? null : self::ident($model->inspect->value);
 
         $sql = [
             "SET LOCAL lock_timeout = '5s'",
@@ -184,22 +198,28 @@ final class DatabaseRoleConvergenceSql
             $sql[] = sprintf('REVOKE ALL ON DATABASE %s FROM %s', $db, $backup);
             $sql[] = sprintf('GRANT CONNECT ON DATABASE %s TO %s', $db, $backup);
         }
+        if ($inspect !== null) {
+            $sql[] = sprintf('REVOKE ALL ON DATABASE %s FROM %s', $db, $inspect);
+            $sql[] = sprintf('GRANT CONNECT ON DATABASE %s TO %s', $db, $inspect);
+        }
 
         foreach ($model->schemas as $schemaName) {
             $schema = self::ident($schemaName);
             $grantees = $backup === null ? $runtime : $runtime . ', ' . $backup;
+            // The inspect role reads through pg_read_all_data, never a grant: one found on it is removed with the rest.
+            $revokees = $inspect === null ? $grantees : $grantees . ', ' . $inspect;
 
             array_push(
                 $sql,
-                sprintf('REVOKE ALL ON SCHEMA %s FROM PUBLIC, %s', $schema, $grantees),
+                sprintf('REVOKE ALL ON SCHEMA %s FROM PUBLIC, %s', $schema, $revokees),
                 sprintf('GRANT USAGE ON SCHEMA %s TO %s', $schema, $grantees),
-                sprintf('REVOKE ALL ON ALL TABLES IN SCHEMA %s FROM PUBLIC, %s', $schema, $grantees),
+                sprintf('REVOKE ALL ON ALL TABLES IN SCHEMA %s FROM PUBLIC, %s', $schema, $revokees),
                 sprintf('GRANT %s ON ALL TABLES IN SCHEMA %s TO %s', implode(', ', DatabaseRolePrivileges::TABLE_DML), $schema, $runtime),
-                sprintf('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %s FROM PUBLIC, %s', $schema, $grantees),
+                sprintf('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %s FROM PUBLIC, %s', $schema, $revokees),
                 sprintf('GRANT %s ON ALL SEQUENCES IN SCHEMA %s TO %s', implode(', ', DatabaseRolePrivileges::SEQUENCE_USE), $schema, $runtime),
-                sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE ALL ON TABLES FROM PUBLIC, %s', $owner, $schema, $grantees),
+                sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE ALL ON TABLES FROM PUBLIC, %s', $owner, $schema, $revokees),
                 sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s GRANT %s ON TABLES TO %s', $owner, $schema, implode(', ', DatabaseRolePrivileges::TABLE_DML), $runtime),
-                sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE ALL ON SEQUENCES FROM PUBLIC, %s', $owner, $schema, $grantees),
+                sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE ALL ON SEQUENCES FROM PUBLIC, %s', $owner, $schema, $revokees),
                 sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s GRANT %s ON SEQUENCES TO %s', $owner, $schema, implode(', ', DatabaseRolePrivileges::SEQUENCE_USE), $runtime),
             );
         }

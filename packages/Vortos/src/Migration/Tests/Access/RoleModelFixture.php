@@ -16,7 +16,7 @@ final class RoleModelFixture
     public const DML = ['DELETE', 'INSERT', 'SELECT', 'UPDATE'];
     public const SEQ = ['SELECT', 'UPDATE', 'USAGE'];
 
-    public static function model(?string $backup = 'app_backup', string $bootstrap = 'boot', bool $backupReplication = true): DatabaseRoleModel
+    public static function model(?string $backup = 'app_backup', string $bootstrap = 'boot', bool $backupReplication = true, ?string $inspect = null): DatabaseRoleModel
     {
         return new DatabaseRoleModel(
             database: 'app',
@@ -27,7 +27,29 @@ final class RoleModelFixture
             backup: $backup === null ? null : new DatabaseRoleName($backup),
             backupWritableModules: $backup === null ? [] : ['Backup'],
             backupReplication: $backupReplication,
+            inspect: $inspect === null ? null : new DatabaseRoleName($inspect),
         );
+    }
+
+    /**
+     * {@see conforming()} for a model that also declares the inspect role "app_inspect".
+     *
+     * @return array<string, mixed>
+     */
+    public static function conformingWithInspect(): array
+    {
+        $snapshot = self::conforming();
+        $snapshot['roles']['app_inspect'] = ['superuser' => false, 'replication' => false, 'createrole' => false, 'createdb' => false, 'bypassrls' => false, 'login' => true];
+        $snapshot['memberships']['app_inspect'] = ['pg_read_all_data', 'pg_read_all_stats'];
+        $snapshot['databasePrivileges']['app_inspect'] = ['CONNECT'];
+        $snapshot['roleSettings'] = ['app_inspect' => [
+            'default_transaction_read_only' => 'on',
+            'idle_in_transaction_session_timeout' => '1min',
+            'lock_timeout' => '2s',
+            'statement_timeout' => '1min',
+        ]];
+
+        return $snapshot;
     }
 
     /** @return array<string, mixed> named constructor arguments of a conforming {@see RoleCatalogSnapshot} */

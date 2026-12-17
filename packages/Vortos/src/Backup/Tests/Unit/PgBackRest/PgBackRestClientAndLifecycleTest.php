@@ -19,6 +19,7 @@ use Vortos\Backup\PgBackRest\PgBackRestLifecycle;
 use Vortos\Backup\PgBackRest\PgBackRestOffsite;
 use Vortos\Backup\PgBackRest\PgBackRestRepository;
 use Vortos\Backup\PgBackRest\PgBackRestRepositoryRole;
+use Vortos\Backup\PgBackRest\PgBackRestVerifyScope;
 use Vortos\Backup\PgBackRest\PromotedServerProbeInterface;
 use Vortos\Backup\Schedule\BackupSchedule;
 use Vortos\Backup\Schedule\BackupScheduleType;
@@ -39,7 +40,22 @@ final class PgBackRestClientAndLifecycleTest extends TestCase
         $this->executor->answerInfo(PgBackRestInfoFixture::production()
             ->withBackup('20261012-151549F_20261013-020000D', 'diff', 1791892800, 1791892810, '0000000100000015000004C4')
             ->json());
+        $this->executor->answers['verify'] = new ExecResult(0, self::VERIFY_OK, '');
     }
+
+    /** pgBackRest 2.59 `verify --output=text --verbose` for a healthy repository (format from its own verifyTest.c). */
+    private const VERIFY_OK = <<<'TXT'
+        P00   INFO: verify command begin 2.59.1: --output=text --repo1-s3-key=<redacted> --stanza=sqoura --verbose
+        stanza: sqoura
+        status: ok
+          archiveId: 18-1, total WAL checked: 412, total valid WAL: 412
+            missing: 0, checksum invalid: 0, size invalid: 0, other: 0
+          backup: 20261012-151549F, status: valid, total files checked: 1290, total valid files: 1290
+            missing: 0, checksum invalid: 0, size invalid: 0, other: 0
+          backup: 20261012-151549F_20261013-020000D, status: valid, total files checked: 1290, total valid files: 1290
+            missing: 0, checksum invalid: 0, size invalid: 0, other: 0
+        P00   INFO: verify command end: completed successfully
+        TXT;
 
     public function testTheWorkerTakesTheDeclaredBackupTypeAndReportsWhatTheRepositoryHolds(): void
     {
@@ -70,11 +86,76 @@ final class PgBackRestClientAndLifecycleTest extends TestCase
         }
     }
 
-    public function testVerifyRunsTheRepositoryVerify(): void
+    public function testVerifyRunsTheRepositoryVerifyAndReportsWhatItChecked(): void
     {
-        $this->lifecycle()->execute($this->schedule(BackupScheduleType::PgBackRestVerify));
+        $outcome = $this->lifecycle()->execute($this->schedule(BackupScheduleType::PgBackRestVerify));
 
-        self::assertSame([['verify']], $this->executor->calls);
+        self::assertSame([['verify', '--output=text', '--verbose']], $this->executor->calls);
+        self::assertStringContainsString('repository in full verified against its checksums (2580 backup files, 412 WAL files)', $outcome->summary);
+    }
+
+    /**
+     * The 2026-12-17 false pass: B2 refused every read with a 403, pgBackRest could not load backup.info,
+     * printed `status: error` and exited 0 — and the worker logged "verified against its checksums".
+     */
+    public function testAnUnreadableRepositoryIsAFailureEvenThoughVerifyExitsZero(): void
+    {
+        $this->executor->answers['verify'] = new ExecResult(0, "stanza: sqoura\nstatus: error\n  No usable backup.info file\n  No usable archive.info file\n", '');
+
+        $this->expectException(PgBackRestCommandFailedException::class);
+        $this->expectExceptionMessage('reported status "error"');
+        $this->lifecycle()->execute($this->schedule(BackupScheduleType::PgBackRestVerify));
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function verifyOutputsThatAreNotAPass(): iterable
+    {
+        yield 'no output at all (verify prints nothing without --verbose when it passes)' => ['', 'printed no status line'];
+        yield 'ok, but nothing was in the repository' => ["stanza: sqoura\nstatus: ok\n  archiveId: none found\n  backup: none found\n", 'found no backup to check'];
+        yield 'a backup with bad files' => ["stanza: sqoura\nstatus: ok\n  archiveId: 18-1, total WAL checked: 3, total valid WAL: 3\n  backup: 20261012-151549F, status: invalid, total files checked: 10, total valid files: 9\n  backup: 20261013-151549F, status: valid, total files checked: 10, total valid files: 10\n", 'lists backup 20261012-151549F as "invalid"'];
+        yield 'missing WAL' => ["stanza: sqoura\nstatus: ok\n  archiveId: 18-1, total WAL checked: 3, total valid WAL: 2\n  backup: 20261012-151549F, status: valid, total files checked: 10, total valid files: 10\n", 'found 2 of 3 WAL files valid'];
+        yield 'no WAL checked' => ["stanza: sqoura\nstatus: ok\n  backup: 20261012-151549F, status: valid, total files checked: 10, total valid files: 10\n", 'checked no WAL'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('verifyOutputsThatAreNotAPass')]
+    public function testAVerifyPassesOnlyOnPositiveEvidence(string $stdout, string $reason): void
+    {
+        $this->executor->answers['verify'] = new ExecResult(0, $stdout, '');
+
+        $this->expectException(PgBackRestCommandFailedException::class);
+        $this->expectExceptionMessage($reason);
+        $this->lifecycle()->execute($this->schedule(BackupScheduleType::PgBackRestVerify));
+    }
+
+    public function testANewestBackupVerifyChecksOnlyThatBackupSet(): void
+    {
+        $offsite = new PgBackRestOffsite(2, 'acme-pgbackrest-offsite', 'https://s3.us-west-004.backblazeb2.com', 'us-west-004', 21);
+        $schedule = new BackupSchedule('v', DatabaseEngine::Postgres, BackupKind::PhysicalBase, 'production', '0 23 * * 3', BackupScheduleType::PgBackRestVerify, PgBackRestRepositoryRole::Offsite, PgBackRestVerifyScope::NewestBackup);
+
+        $outcome = $this->lifecycle($offsite)->execute($schedule);
+
+        self::assertSame([
+            ['info', '--repo=2', '--output=json'],
+            ['verify', '--repo=2', '--set=20261012-151549F_20261013-020000D', '--output=text', '--verbose'],
+        ], $this->executor->calls);
+        self::assertStringContainsString('off', $outcome->summary);
+        self::assertStringContainsString('backup 20261012-151549F_20261013-020000D verified', $outcome->summary);
+    }
+
+    public function testANewestBackupVerifyFailsWhenThatBackupIsNotListedValid(): void
+    {
+        $offsite = new PgBackRestOffsite(2, 'acme-pgbackrest-offsite', 'https://s3.us-west-004.backblazeb2.com', 'us-west-004', 21);
+        $schedule = new BackupSchedule('v', DatabaseEngine::Postgres, BackupKind::PhysicalBase, 'production', '0 23 * * 3', BackupScheduleType::PgBackRestVerify, PgBackRestRepositoryRole::Offsite, PgBackRestVerifyScope::NewestBackup);
+        $this->executor->answers['verify'] = new ExecResult(0, "stanza: sqoura\nstatus: ok\n  archiveId: 18-1, total WAL checked: 3, total valid WAL: 3\n  backup: 20261012-151549F, status: valid, total files checked: 10, total valid files: 10\n", '');
+
+        $this->expectExceptionMessage('was asked for backup 20261012-151549F_20261013-020000D but did not list it as valid');
+        $this->lifecycle($offsite)->execute($schedule);
+    }
+
+    public function testOnlyAVerifyScheduleTakesAVerifyScope(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new BackupSchedule('b', DatabaseEngine::Postgres, BackupKind::PhysicalBase, 'production', '0 2 * * *', BackupScheduleType::PgBackRestFull, PgBackRestRepositoryRole::Primary, PgBackRestVerifyScope::NewestBackup);
     }
 
     public function testAFailedDrillThrowsSoTheWorkerRetriesAndPages(): void
@@ -112,7 +193,7 @@ final class PgBackRestClientAndLifecycleTest extends TestCase
         $outcome = $this->lifecycle($offsite)->execute($this->schedule(BackupScheduleType::PgBackRestFull, PgBackRestRepositoryRole::Offsite));
         $this->lifecycle($offsite)->execute($this->schedule(BackupScheduleType::PgBackRestVerify, PgBackRestRepositoryRole::Offsite));
 
-        self::assertSame([['backup', '--repo=2', '--type=full'], ['info', '--repo=2', '--output=json'], ['verify', '--repo=2']], $this->executor->calls);
+        self::assertSame([['backup', '--repo=2', '--type=full'], ['info', '--repo=2', '--output=json'], ['verify', '--repo=2', '--output=text', '--verbose']], $this->executor->calls);
         self::assertStringContainsString('pgBackRest off-site full', $outcome->summary);
     }
 

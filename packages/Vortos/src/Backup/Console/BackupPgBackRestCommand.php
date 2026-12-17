@@ -44,6 +44,7 @@ final class BackupPgBackRestCommand extends Command
         $this->addArgument('action', InputArgument::REQUIRED, 'status, info, check, backup, verify or drill');
         $this->addOption('type', null, InputOption::VALUE_REQUIRED, 'backup type: full or diff', 'diff');
         $this->addOption('repository', null, InputOption::VALUE_REQUIRED, 'primary or offsite (status, info, backup, verify, drill)', 'primary');
+        $this->addOption('set', null, InputOption::VALUE_REQUIRED, 'verify: one backup label, or "newest"; omitted, the whole repository');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -65,7 +66,7 @@ final class BackupPgBackRestCommand extends Command
                 'info' => $this->info($output, $role),
                 'check' => $this->done($output, 'check passed: the server archives into the stanza, in every repository', fn () => $this->client->check()),
                 'backup' => $this->backup($input, $output, $role),
-                'verify' => $this->done($output, sprintf('verify passed: every %s repository file matches its checksum', $role->value), fn () => $this->client->verify($role)),
+                'verify' => $this->verify($input, $output, $role),
                 'drill' => $this->runDrill($output, $role),
                 default => throw new \InvalidArgumentException(sprintf('Unknown action "%s".', $action)),
             };
@@ -118,6 +119,29 @@ final class BackupPgBackRestCommand extends Command
         $this->client->backup($type, $role);
 
         return $this->info($output, $role);
+    }
+
+    private function verify(InputInterface $input, OutputInterface $output, PgBackRestRepositoryRole $role): int
+    {
+        \assert($this->client !== null);
+        $set = $input->getOption('set');
+        $set = \is_string($set) && $set !== '' ? $set : null;
+        if ($set === 'newest') {
+            $set = $this->client->info($role)->newest()->label
+                ?? throw new \RuntimeException(sprintf('the %s repository lists no backup to verify.', $role->value));
+        }
+
+        $report = $this->client->verify($role, $set);
+        $output->writeln(sprintf(
+            'verify passed: %s of the %s repository match their checksums (%d backup files, %d WAL files; valid backups: %s)',
+            $set !== null ? 'backup ' . $set . ' and the WAL it needs' : 'every backup and WAL file',
+            $role->value,
+            $report->filesChecked(),
+            $report->walChecked(),
+            implode(', ', $report->validBackups()),
+        ));
+
+        return Command::SUCCESS;
     }
 
     private function runDrill(OutputInterface $output, PgBackRestRepositoryRole $role): int

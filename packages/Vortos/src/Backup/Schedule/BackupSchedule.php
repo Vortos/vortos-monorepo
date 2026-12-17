@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Vortos\Backup\Domain\BackupKind;
 use Vortos\Backup\Domain\DatabaseEngine;
 use Vortos\Backup\PgBackRest\PgBackRestRepositoryRole;
+use Vortos\Backup\PgBackRest\PgBackRestVerifyScope;
 
 /**
  * A declarative backup schedule: "take this engine+kind backup, for this environment,
@@ -28,6 +29,8 @@ final readonly class BackupSchedule
         public BackupScheduleType $type = BackupScheduleType::Backup,
         // Which pgBackRest repository a pgBackRest schedule acts on. Primary for everything else.
         public PgBackRestRepositoryRole $repository = PgBackRestRepositoryRole::Primary,
+        // How much of the repository a pgBackRest verify reads. Meaningless for every other type.
+        public PgBackRestVerifyScope $verifyScope = PgBackRestVerifyScope::Repository,
     ) {
         if ($name === '' || preg_match('/^[a-z][a-z0-9_-]*$/', $name) !== 1) {
             throw new InvalidArgumentException("Backup schedule name must be lower-kebab/snake: '{$name}'.");
@@ -38,6 +41,9 @@ final readonly class BackupSchedule
         $this->assertCron($cron);
         if ($repository !== PgBackRestRepositoryRole::Primary && !$type->isPgBackRest()) {
             throw new InvalidArgumentException("Only a pgBackRest schedule can target the off-site repository: '{$name}'.");
+        }
+        if ($verifyScope !== PgBackRestVerifyScope::Repository && $type !== BackupScheduleType::PgBackRestVerify) {
+            throw new InvalidArgumentException("Only a pgBackRest verify schedule has a verify scope: '{$name}'.");
         }
     }
 

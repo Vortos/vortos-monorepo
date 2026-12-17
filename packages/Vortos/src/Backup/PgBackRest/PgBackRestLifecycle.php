@@ -25,7 +25,7 @@ final class PgBackRestLifecycle
         return match ($schedule->type) {
             BackupScheduleType::PgBackRestFull => $this->backup(PgBackRestBackupType::Full, $schedule->repository),
             BackupScheduleType::PgBackRestDifferential => $this->backup(PgBackRestBackupType::Differential, $schedule->repository),
-            BackupScheduleType::PgBackRestVerify => $this->verify($schedule->repository),
+            BackupScheduleType::PgBackRestVerify => $this->verify($schedule->repository, $schedule->verifyScope),
             BackupScheduleType::PgBackRestDrill => $this->drill($schedule->environment, $schedule->repository),
             default => throw new RuntimeException(sprintf('Schedule "%s" is not a pgBackRest schedule.', $schedule->name)),
         };
@@ -52,11 +52,23 @@ final class PgBackRestLifecycle
         ));
     }
 
-    private function verify(PgBackRestRepositoryRole $role): LifecycleOutcome
+    private function verify(PgBackRestRepositoryRole $role, PgBackRestVerifyScope $scope): LifecycleOutcome
     {
-        $this->client->verify($role);
+        $set = null;
+        if ($scope === PgBackRestVerifyScope::NewestBackup) {
+            $set = $this->client->info($role)->newest()->label
+                ?? throw new RuntimeException(sprintf('the %s repository lists no backup to verify.', $role->value));
+        }
 
-        return LifecycleOutcome::completed(sprintf('pgBackRest %s repository verified against its checksums', $role->value));
+        $report = $this->client->verify($role, $set);
+
+        return LifecycleOutcome::completed(sprintf(
+            'pgBackRest %s repository %s verified against its checksums (%d backup files, %d WAL files)',
+            $role->value,
+            $set !== null ? 'backup ' . $set : 'in full',
+            $report->filesChecked(),
+            $report->walChecked(),
+        ));
     }
 
     private function drill(string $environment, PgBackRestRepositoryRole $role): LifecycleOutcome

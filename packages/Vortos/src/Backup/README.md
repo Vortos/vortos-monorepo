@@ -89,7 +89,13 @@ retention, compression) is pgBackRest's own configuration, baked into the databa
   when the newest backup or full is older than its schedule allows, or when the server reports segments
   archived that the repository never stored (`archive-push-queue-max` overflow).
 - The recovery-time projection anchors on the newest pgBackRest backup when pgBackRest is declared.
-- Operator: `backup:pgbackrest status|info|check|backup --type=full|diff|verify|drill`.
+- **Verify is judged on what it checked, never its exit code.** `pgbackrest verify` exits 0 whatever it
+  finds; a repository it cannot read at all is `status: error` on stdout. The framework runs it with
+  `--output=text --verbose` and passes only on `status: ok` with at least one backup valid and every WAL
+  file it checked valid. `->pgBackRestVerify(..., scope: PgBackRestVerifyScope::NewestBackup)` verifies the
+  newest backup set and the WAL that makes it consistent (`--set`), about one full backup's worth of reads —
+  the choice for a copy whose provider meters or caps downloads.
+- Operator: `backup:pgbackrest status|info|check|backup --type=full|diff|verify [--set=<label>|newest]|drill`.
 - **Cutover.** Remove the framework `physical_base` backup and drill from the schedule, ship the image with
   pgBackRest as the only `archive_command`, then `backup:pitr:retire` (dry run) and `--apply`: it deletes
   every framework base backup and WAL segment, store and catalog, and refuses while either is still
@@ -111,6 +117,7 @@ versions stay, and pgBackRest's `--repo-target-time` reads the repository as it 
     // ... primary schedules as above ...
     ->pgBackRestFull('0 3 * * 0', name: 'pgbackrest-offsite-full', offsite: true)
     ->pgBackRestDifferential('0 3 * * 1-6', name: 'pgbackrest-offsite-diff', offsite: true)
+    ->pgBackRestVerify('0 4 * * 3', name: 'pgbackrest-offsite-verify', offsite: true, scope: PgBackRestVerifyScope::NewestBackup)
     ->pgBackRestDrill('0 5 * * 0', name: 'pgbackrest-offsite-drill', offsite: true))
 ```
 

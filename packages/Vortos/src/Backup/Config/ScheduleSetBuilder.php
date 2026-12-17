@@ -6,6 +6,7 @@ namespace Vortos\Backup\Config;
 
 use Vortos\Backup\Domain\BackupKind;
 use Vortos\Backup\PgBackRest\PgBackRestRepositoryRole;
+use Vortos\Backup\PgBackRest\PgBackRestVerifyScope;
 use Vortos\Backup\Schedule\BackupScheduleType;
 
 /**
@@ -15,7 +16,7 @@ use Vortos\Backup\Schedule\BackupScheduleType;
  */
 final class ScheduleSetBuilder
 {
-    /** @var list<array{name: string, cron: string, type: BackupScheduleType, kind: BackupKind, repository: PgBackRestRepositoryRole}> */
+    /** @var list<array{name: string, cron: string, type: BackupScheduleType, kind: BackupKind, repository: PgBackRestRepositoryRole, verifyScope: PgBackRestVerifyScope}> */
     private array $entries = [];
 
     private int $anon = 0;
@@ -74,10 +75,19 @@ final class ScheduleSetBuilder
         return $this->add($cron, BackupScheduleType::PgBackRestDifferential, BackupKind::PhysicalBase, $name, self::role($offsite));
     }
 
-    /** Re-reads the whole repository against its checksums; finds rot a restore would only meet later. */
-    public function pgBackRestVerify(string $cron, ?string $name = null, bool $offsite = false): self
-    {
-        return $this->add($cron, BackupScheduleType::PgBackRestVerify, BackupKind::PhysicalBase, $name, self::role($offsite));
+    /**
+     * Re-reads the repository against its checksums; finds rot a restore would only meet later.
+     *
+     * `scope` bounds what one run reads ({@see PgBackRestVerifyScope}): the whole repository, or the newest
+     * backup and the WAL that makes it consistent — the choice for a copy whose provider meters reads.
+     */
+    public function pgBackRestVerify(
+        string $cron,
+        ?string $name = null,
+        bool $offsite = false,
+        PgBackRestVerifyScope $scope = PgBackRestVerifyScope::Repository,
+    ): self {
+        return $this->add($cron, BackupScheduleType::PgBackRestVerify, BackupKind::PhysicalBase, $name, self::role($offsite), $scope);
     }
 
     /** Restores the newest backup into a disposable server and replays the archive to its end. */
@@ -92,7 +102,7 @@ final class ScheduleSetBuilder
     }
 
     /**
-     * @return list<array{name: string, cron: string, type: BackupScheduleType, kind: BackupKind, repository: PgBackRestRepositoryRole}>
+     * @return list<array{name: string, cron: string, type: BackupScheduleType, kind: BackupKind, repository: PgBackRestRepositoryRole, verifyScope: PgBackRestVerifyScope}>
      */
     public function entries(): array
     {
@@ -119,6 +129,7 @@ final class ScheduleSetBuilder
         BackupKind $kind,
         ?string $name,
         PgBackRestRepositoryRole $repository = PgBackRestRepositoryRole::Primary,
+        PgBackRestVerifyScope $verifyScope = PgBackRestVerifyScope::Repository,
     ): self {
         $this->entries[] = [
             'name' => $name ?? $this->defaultName($type),
@@ -126,6 +137,7 @@ final class ScheduleSetBuilder
             'type' => $type,
             'kind' => $kind,
             'repository' => $repository,
+            'verifyScope' => $verifyScope,
         ];
 
         return $this;

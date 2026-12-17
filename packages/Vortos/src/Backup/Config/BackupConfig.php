@@ -377,6 +377,7 @@ final class BackupConfig
                 cron: $entry['cron'],
                 type: $entry['type'],
                 repository: $entry['repository'],
+                verifyScope: $entry['verifyScope'],
             );
         }
 

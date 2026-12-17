@@ -25,6 +25,44 @@ final class PaddlePaymentEventsTest extends TestCase
         self::assertSame('USD', $event->amount->currency->code);
     }
 
+    public function testTaxPaddleAddsOnTopIsNotPartOfWhatWeAskedFor(): void
+    {
+        // A buyer in a VAT country: price 5000, Paddle adds 1000 tax and remits it itself.
+        $data = $this->transaction();
+        $data['details']['totals'] = ['total' => '6000', 'tax' => '1000', 'currency_code' => 'USD'];
+        $data['items'] = [['price' => ['tax_mode' => 'external']]];
+
+        self::assertSame(5_000, PaddlePaymentEvents::from($this->event('transaction.completed', $data))?->amount->minorUnits);
+    }
+
+    public function testTaxInsideThePriceLeavesThePriceAsCharged(): void
+    {
+        $data = $this->transaction();
+        $data['details']['totals'] = ['total' => '5000', 'tax' => '833', 'currency_code' => 'USD'];
+        $data['items'] = [['price' => ['tax_mode' => 'internal']]];
+
+        self::assertSame(5_000, PaddlePaymentEvents::from($this->event('transaction.completed', $data))?->amount->minorUnits);
+    }
+
+    public function testARefundGivesBackThePriceWithoutTheTaxPaddleRefunds(): void
+    {
+        $data = $this->adjustment('refund', 'approved');
+        $data['totals'] = ['total' => '1800', 'tax' => '300'];
+
+        self::assertSame(1_500, PaddlePaymentEvents::from($this->event('adjustment.updated', $data))?->amount->minorUnits);
+    }
+
+    public function testSubscriptionBillingIsLeftToTheBillingHandlers(): void
+    {
+        $renewal = $this->transaction();
+        unset($renewal['custom_data']);
+        $renewal['subscription_id'] = 'sub_01';
+        $refund = $this->adjustment('refund', 'approved') + ['subscription_id' => 'sub_01'];
+
+        self::assertNull(PaddlePaymentEvents::from($this->event('transaction.completed', $renewal)));
+        self::assertNull(PaddlePaymentEvents::from($this->event('adjustment.updated', $refund)));
+    }
+
     public function testAFailedPaymentIsADeclineNotAnEnd(): void
     {
         // Paddle keeps the checkout open after a declined card; the payer may try again.

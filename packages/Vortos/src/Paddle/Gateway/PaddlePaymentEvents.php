@@ -36,6 +36,13 @@ final class PaddlePaymentEvents
 
     public static function from(PaddleWebhookEvent $event): ?PaymentEvent
     {
+        // Subscription billing (a purchase, a renewal, a refund of either) is the billing module's,
+        // answered through its own handlers. Left out here, so that money news this adapter does
+        // hand over is always about a one-off charge, and one nobody can match is worth a person.
+        if (self::string($event->data['subscription_id'] ?? null) !== null) {
+            return null;
+        }
+
         if (isset(self::TRANSACTION_KINDS[$event->eventType])) {
             return self::transaction($event, self::TRANSACTION_KINDS[$event->eventType]);
         }
@@ -60,7 +67,7 @@ final class PaddlePaymentEvents
         $currency  = self::string(is_array($totals) ? ($totals['currency_code'] ?? null) : null)
             ?? self::string($event->data['currency_code'] ?? null);
 
-        $amount = self::money(is_array($totals) ? ($totals['total'] ?? null) : null, $currency, $event);
+        $amount = self::beforeTax(is_array($totals) ? $totals : [], $currency, $event, self::taxIncludedInPrice($event->data['items'] ?? null));
 
         return new PaymentEvent(
             gateway:              PaddleGateway::ID,
@@ -93,8 +100,10 @@ final class PaddlePaymentEvents
             return null;
         }
 
-        // The customer's side of the adjustment: what left (or came back to) our account.
-        $amount = self::money($event->data['totals']['total'] ?? null, self::string($event->data['currency_code'] ?? null), $event);
+        // What went back of the price we charged. The tax refunded with it was never ours: Paddle,
+        // as merchant of record, had collected it on top and refunds it from its own share.
+        $totals = $event->data['totals'] ?? [];
+        $amount = self::beforeTax(is_array($totals) ? $totals : [], self::string($event->data['currency_code'] ?? null), $event, false);
 
         return new PaymentEvent(
             gateway:              PaddleGateway::ID,
@@ -108,6 +117,46 @@ final class PaddlePaymentEvents
             occurredAt:           self::date($event->data['created_at'] ?? null) ?? $event->occurredAt,
             message:              self::string($event->data['reason'] ?? null),
         );
+    }
+
+    /**
+     * The amount in the terms we asked for: the price, without the sales tax Paddle adds on top.
+     *
+     * Paddle is the merchant of record. With prices taxed on top ("external", how this account is
+     * set), a buyer in a VAT country pays price + tax and `total` carries both; the tax is Paddle's
+     * to remit, never ours, so comparing `total` with what we asked would set aside every taxed
+     * payment. With tax inside the price ("internal") the price is `total` itself.
+     *
+     * @param array<mixed> $totals
+     */
+    private static function beforeTax(array $totals, ?string $currency, PaddleWebhookEvent $event, bool $taxInsidePrice): Money
+    {
+        $total = self::money($totals['total'] ?? null, $currency, $event);
+        if ($taxInsidePrice || !array_key_exists('tax', $totals) || $totals['tax'] === null) {
+            return $total;
+        }
+
+        $tax = self::money($totals['tax'], $currency, $event);
+        if ($tax->minorUnits > $total->minorUnits) {
+            throw UnreadableNotificationException::for(PaddleGateway::ID, $event->eventType . ' reports more tax than its total', $event->eventId);
+        }
+
+        return Money::fromMinor($total->minorUnits - $tax->minorUnits, $total->currency);
+    }
+
+    /** True when the transaction's prices already include their tax (Paddle tax mode "internal"). */
+    private static function taxIncludedInPrice(mixed $items): bool
+    {
+        if (!is_array($items)) {
+            return false;
+        }
+        foreach ($items as $item) {
+            if (is_array($item) && is_array($item['price'] ?? null) && ($item['price']['tax_mode'] ?? null) === 'internal') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -42,7 +42,19 @@ final class Transaction
          * @var array<string, mixed>
          */
         public readonly array                $customData = [],
+        /**
+         * How Paddle says the transaction came to exist: `api` when a server holding the API key
+         * created it, `web` when a browser opened a checkout with the public client token, or a
+         * subscription origin for renewals and changes. Only `api` proves custom data is ours.
+         */
+        public readonly ?string              $origin = null,
     ) {}
+
+    /** Created by a server holding the API key, not opened in a browser with the public token. */
+    public function createdThroughApi(): bool
+    {
+        return $this->origin === 'api';
+    }
 
     public static function fromSdk(\Paddle\SDK\Entities\Transaction $sdk): self
     {
@@ -63,6 +75,7 @@ final class Transaction
                 $sdk->details->lineItems
             ),
             customData:     self::customDataFromSdk($sdk),
+            origin:         $sdk->origin->getValue(),
             payoutTotals:   $sdk->details->payoutTotals !== null
                                 ? PayoutTotals::fromSdk($sdk->details->payoutTotals)
                                 : null,

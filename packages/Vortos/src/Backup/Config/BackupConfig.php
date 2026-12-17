@@ -239,6 +239,9 @@ final class BackupConfig
      * for what only production can have (TLS whose key lives in production's tmpfs, an hba that includes
      * it). See PgBackRestRepository::$drillServerSettings.
      *
+     * `archivePushQueueMaxBytes` repeats pgBackRest's archive-push-queue-max (in bytes) so the worker warns
+     * as unarchived WAL fills it and takes a full backup once archiving recovers from a drop.
+     *
      * @param array<string, string> $drillServerSettings
      */
     public function pgBackRest(
@@ -248,8 +251,9 @@ final class BackupConfig
         int $commandTimeoutSeconds = 21_600,
         ?PgBackRestOffsite $offsite = null,
         array $drillServerSettings = [],
+        ?int $archivePushQueueMaxBytes = null,
     ): self {
-        $this->pgBackRest = new PgBackRestRepository($stanza, $databaseService, $repositoryEnvFile, $commandTimeoutSeconds, $offsite, $drillServerSettings);
+        $this->pgBackRest = new PgBackRestRepository($stanza, $databaseService, $repositoryEnvFile, $commandTimeoutSeconds, $offsite, $drillServerSettings, $archivePushQueueMaxBytes);
 
         return $this;
     }

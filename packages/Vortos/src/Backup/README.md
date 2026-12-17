@@ -88,6 +88,12 @@ retention, compression) is pgBackRest's own configuration, baked into the databa
 - The **`pgbackrest-repository` probe** (Monitoring) pages when the repository is unreadable or not ok,
   when the newest backup or full is older than its schedule allows, or when the server reports segments
   archived that the repository never stored (`archive-push-queue-max` overflow).
+- **The archive queue is watched before it overflows.** Declare pgBackRest's own limit,
+  `->pgBackRest(..., archivePushQueueMaxBytes: 2 * 1024 ** 3)`, and every worker tick compares the WAL
+  waiting to be archived with it: `backup.archive_queue_filling` at 50 % and 75 % (warning) and 90 %
+  (critical), once per level on the way up. If the queue is dropped anyway, `backup.archive_gap` pages and a
+  full backup of every repository is owed; the worker takes it, through that repository's full schedule, as
+  soon as archiving works again, and the debt survives a restart (it lives in the schedule state store).
 - The recovery-time projection anchors on the newest pgBackRest backup when pgBackRest is declared.
 - **Verify is judged on what it checked, never its exit code.** `pgbackrest verify` exits 0 whatever it
   finds; a repository it cannot read at all is `status: error` on stdout. The framework runs it with

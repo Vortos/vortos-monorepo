@@ -38,7 +38,17 @@ final readonly class PgBackRestRepository
          * @var array<string, string>
          */
         public array $drillServerSettings = [],
+        /**
+         * pgBackRest's archive-push-queue-max, in bytes, as its configuration sets it; null when unset. When
+         * WAL waiting to be archived reaches it, pgBackRest DROPS the queue so the database keeps running,
+         * and point-in-time recovery has a hole. Declared here so the worker can warn as the queue fills
+         * (50/75/90 %) and take a new full backup once archiving recovers ({@see \Vortos\Backup\PgBackRest\ArchiveQueueWatch}).
+         */
+        public ?int $archivePushQueueMaxBytes = null,
     ) {
+        if ($archivePushQueueMaxBytes !== null && $archivePushQueueMaxBytes < 16 * 1024 * 1024) {
+            throw new InvalidArgumentException('pgBackRest archive-push-queue-max must be at least one 16 MiB WAL segment.');
+        }
         foreach ($drillServerSettings as $name => $value) {
             if (preg_match('/^[a-z_][a-z0-9_.]*$/', (string) $name) !== 1 || preg_match('#^[A-Za-z0-9_./:=-]*$#', (string) $value) !== 1) {
                 throw new InvalidArgumentException(sprintf('pgBackRest drill server setting "%s" must be a plain name and value.', (string) $name));

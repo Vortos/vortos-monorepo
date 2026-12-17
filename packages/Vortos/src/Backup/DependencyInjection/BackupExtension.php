@@ -593,6 +593,14 @@ final class BackupExtension extends Extension
                 ->setArgument('$client', new Reference(\Vortos\Backup\PgBackRest\PgBackRestClient::class))
                 ->setArgument('$drill', new Reference(\Vortos\Backup\PgBackRest\PgBackRestDrill::class))
                 ->setPublic(false);
+            $container->register(\Vortos\Backup\PgBackRest\ArchiveQueueWatch::class, \Vortos\Backup\PgBackRest\ArchiveQueueWatch::class)
+                ->setFactory([new Reference(\Vortos\Backup\PgBackRest\PgBackRestFactory::class), 'archiveQueueWatch'])
+                ->setArgument('$archiver', new Reference(\Vortos\Backup\DR\ArchiverStatusReaderInterface::class))
+                ->setArgument('$segmentSize', new Reference(\Vortos\Backup\Health\PgSettingsWalFileSizeResolver::class))
+                ->setArgument('$primary', new Reference(\Vortos\Backup\PgBackRest\PgBackRestRepositoryInspector::class))
+                ->setArgument('$state', new Reference(\Vortos\Backup\Runtime\ScheduleStateStoreInterface::class))
+                ->setArgument('$events', new Reference(BackupEventSinkInterface::class))
+                ->setPublic(false);
             $container->register('vortos.backup.pgbackrest.anchor_reader', \Vortos\Backup\DR\PitrAnchorReaderInterface::class)
                 ->setFactory([new Reference(\Vortos\Backup\PgBackRest\PgBackRestFactory::class), 'anchorReader'])
                 ->setArgument('$client', new Reference(\Vortos\Backup\PgBackRest\PgBackRestClient::class))
@@ -943,6 +951,7 @@ final class BackupExtension extends Extension
             ->setArgument('$evaluator', new Reference(\Vortos\Backup\Runtime\CronDueEvaluator::class))
             ->setArgument('$checkpointerWaker', new Reference(\Vortos\Backup\Pitr\CheckpointerWaker::class))
             ->setArgument('$failures', new Reference(\Vortos\Backup\Runtime\BackupRunFailureLogInterface::class))
+            ->setArgument('$archiveQueue', new Reference(\Vortos\Backup\PgBackRest\ArchiveQueueWatch::class, ContainerInterface::NULL_ON_INVALID_REFERENCE))
             ->setPublic(false);
 
         // Each failed attempt's reason, kept past the log window (default 90 days; pruned as rows are added).

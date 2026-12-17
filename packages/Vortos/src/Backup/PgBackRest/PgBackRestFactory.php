@@ -7,6 +7,8 @@ namespace Vortos\Backup\PgBackRest;
 use Doctrine\DBAL\Connection;
 use Psr\Clock\ClockInterface;
 use Vortos\Backup\Config\BackupConfigLoader;
+use Vortos\Backup\DR\ArchiverStatusReaderInterface;
+use Vortos\Backup\Runtime\ScheduleStateStoreInterface;
 use Vortos\Backup\DR\PitrAnchorReaderInterface;
 use Vortos\Backup\Drill\Container\ContainerExecInterface;
 use Vortos\Backup\Drill\Container\ContainerRuntimeInterface;
@@ -72,6 +74,21 @@ final class PgBackRestFactory
     public function lifecycle(?PgBackRestClient $client, ?PgBackRestDrill $drill): ?PgBackRestLifecycle
     {
         return $client === null || $drill === null ? null : new PgBackRestLifecycle($client, $drill);
+    }
+
+    /** Null unless pgBackRest is declared with its archive-push-queue-max. */
+    public function archiveQueueWatch(
+        ArchiverStatusReaderInterface $archiver,
+        WalFileSizeResolverInterface $segmentSize,
+        PgBackRestRepositoryInspector $primary,
+        ScheduleStateStoreInterface $state,
+        BackupEventSinkInterface $events,
+    ): ?ArchiveQueueWatch {
+        $max = $this->loader->pgBackRestOrNull()?->archivePushQueueMaxBytes;
+
+        return $max === null
+            ? null
+            : new ArchiveQueueWatch($archiver, $segmentSize, $max, $primary, $state, $this->loader->environment(), $events);
     }
 
     public function anchorReader(?PgBackRestClient $client, WalFileSizeResolverInterface $segmentSize): ?PitrAnchorReaderInterface

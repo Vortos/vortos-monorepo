@@ -144,7 +144,13 @@ final class PaddlePaymentEvents
         return Money::fromMinor($total->minorUnits - $tax->minorUnits, $total->currency);
     }
 
-    /** True when the transaction's prices already include their tax (Paddle tax mode "internal"). */
+    /**
+     * True when the transaction's prices already include their tax (Paddle tax mode "internal").
+     *
+     * Every price this framework creates says "external" (ImmediateTransactionService), so for our
+     * own charges tax is always on top and a refund's tax is taken off the same way; an adjustment
+     * carries no tax mode of its own to read.
+     */
     private static function taxIncludedInPrice(mixed $items): bool
     {
         if (!is_array($items)) {

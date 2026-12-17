@@ -8,6 +8,7 @@ use Paddle\SDK\Entities\Shared\CurrencyCode;
 use Paddle\SDK\Entities\Shared\CustomData;
 use Paddle\SDK\Entities\Shared\Money as SdkMoney;
 use Paddle\SDK\Entities\Shared\PriceQuantity;
+use Paddle\SDK\Entities\Shared\TaxMode;
 use Paddle\SDK\Undefined;
 use Paddle\SDK\Resources\Transactions\Operations\Create\TransactionCreateItem as SdkCreateItem;
 use Paddle\SDK\Resources\Transactions\Operations\Create\TransactionCreateItemWithPrice;
@@ -80,6 +81,12 @@ final class ImmediateTransactionService implements ImmediateTransactionServiceIn
                     quantity:    $item->fixedQuantity
                         ? new PriceQuantity($item->quantity, $item->quantity)
                         : new Undefined(),
+                    // Tax on top of the price, always, never whatever the account is set to:
+                    // the price is what we asked for and what the payment events compare
+                    // against (PaddlePaymentEvents takes the tax off the total and off every
+                    // refund). Inherited from the account, a change in Paddle's dashboard
+                    // would make every taxed payment look like the wrong amount.
+                    taxMode:     TaxMode::External(),
                 ),
                 $item->quantity,
             );

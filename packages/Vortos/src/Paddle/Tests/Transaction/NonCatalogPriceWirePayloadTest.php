@@ -185,6 +185,20 @@ final class NonCatalogPriceWirePayloadTest extends TestCase
         $this->assertSame('Tournament registration', $body['items'][0]['price']['name']);
     }
 
+    public function test_tax_goes_on_top_of_the_price_whatever_the_account_is_set_to(): void
+    {
+        $body = $this->bodyFor([
+            TransactionItemRequest::nonCatalog(
+                productId:   'pro_shared',
+                unitPrice:   new Money(600000, 'USD'),
+                description: 'Tournament registration',
+            ),
+        ]);
+
+        // PaddlePaymentEvents takes the tax off totals and refunds on this promise.
+        $this->assertSame('external', $body['items'][0]['price']['tax_mode']);
+    }
+
     public function test_an_explicit_name_overrides_the_internal_description(): void
     {
         $body = $this->bodyFor([

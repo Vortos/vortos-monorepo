@@ -65,7 +65,18 @@ final readonly class ContainerSpec
          * require the caller to read the secret first.
          */
         public array $readOnlyBinds = [],
+        /** What the container may take from the host; null applies no limits (never for a drill on production). */
+        public ?ContainerResources $resources = null,
     ) {
+        // A tmpfs is memory: it is charged to the container, so a ceiling that cannot hold it would kill the
+        // drill the moment its data filled the mount — as an out-of-memory kill, not as a clear error.
+        if ($resources?->memoryBytes !== null && $tmpfsPath !== null && $resources->memoryBytes <= $tmpfsSizeBytes + 268435456) {
+            throw new \InvalidArgumentException(sprintf(
+                'The drill container\'s memory ceiling (%d bytes) must exceed its %d-byte data tmpfs by at least 256 MiB, for the server itself.',
+                $resources->memoryBytes,
+                $tmpfsSizeBytes,
+            ));
+        }
         foreach ($readOnlyBinds as $host => $target) {
             if (!str_starts_with($host, '/') || !str_starts_with($target, '/') || str_contains($host . $target, ':') || str_contains($host . $target, '..')) {
                 throw new \InvalidArgumentException(sprintf('A read-only bind must map an absolute host path to an absolute container path, got "%s" => "%s".', $host, $target));

@@ -12,6 +12,7 @@ use Vortos\Backup\Domain\BackupKind;
 use Vortos\Backup\Domain\DatabaseEngine;
 use Vortos\Backup\DR\RecoveryObjectives;
 use Vortos\Backup\Drill\Container\ContainerHandle;
+use Vortos\Backup\Drill\Container\ContainerResources;
 use Vortos\Backup\Drill\Container\ContainerRuntimeInterface;
 use Vortos\Backup\Drill\Container\ContainerSpec;
 use Vortos\Backup\Drill\Driver\Postgres\ContainerizedDatabaseProvisioner;
@@ -69,6 +70,8 @@ final class PgBackRestDrill
         private readonly ?string $network = null,
         private readonly int $timeoutSeconds = 5400,
         private readonly int $pollMicroseconds = 2_000_000,
+        /** What each drill container may take from the host (ContainerResources). */
+        private readonly ?ContainerResources $resources = null,
     ) {}
 
     /**
@@ -103,6 +106,7 @@ final class PgBackRestDrill
                 entrypoint: ['/bin/sh', '-c'],
                 user: '0:0',
                 readOnlyBinds: [$this->client->repository()->repositoryEnvFile => self::CREDENTIAL_PATH],
+                resources: $this->resources,
             ));
             $this->runtime->start($handle);
             $bootedAt = microtime(true);

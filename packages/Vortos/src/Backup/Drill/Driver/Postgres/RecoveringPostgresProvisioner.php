@@ -8,6 +8,7 @@ use Doctrine\DBAL\Connection;
 use RuntimeException;
 use Vortos\Backup\Domain\DatabaseEngine;
 use Vortos\Backup\Drill\Container\ContainerHandle;
+use Vortos\Backup\Drill\Container\ContainerResources;
 use Vortos\Backup\Drill\Container\ContainerRuntimeInterface;
 use Vortos\Backup\Drill\Container\ContainerSpec;
 use Vortos\Backup\Drill\DrillEnvironment;
@@ -75,6 +76,8 @@ final class RecoveringPostgresProvisioner implements DrillEnvironmentProvisioner
          * is the path its entrypoint will start.
          */
         private readonly string $pgdata = '/var/lib/postgresql/18/docker',
+        /** What each drill container may take from the host (ContainerResources). */
+        private readonly ?ContainerResources $resources = null,
     ) {
     }
 
@@ -106,6 +109,7 @@ final class RecoveringPostgresProvisioner implements DrillEnvironmentProvisioner
             network: $this->network,
             command: [$this->bootScript()],
             entrypoint: ['/bin/sh', '-c'],
+            resources: $this->resources,
         ));
 
         $params = $this->sourceParams();

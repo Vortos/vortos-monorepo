@@ -90,6 +90,10 @@ final class DockerEngineContainerRuntime implements ContainerRuntimeInterface, C
             ];
         }
 
+        if ($spec->resources !== null) {
+            $config['HostConfig'] = [...$config['HostConfig'], ...$spec->resources->hostConfig()];
+        }
+
         if ($spec->network !== null) {
             $config['HostConfig']['NetworkMode'] = $spec->network;
         }

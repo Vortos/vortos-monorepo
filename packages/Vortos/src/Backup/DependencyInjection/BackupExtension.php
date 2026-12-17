@@ -21,6 +21,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
 use Vortos\Backup\Catalog\BackupCatalogReadModelInterface;
 use Vortos\Backup\Catalog\BackupCatalogRepositoryInterface;
@@ -168,6 +169,12 @@ final class BackupExtension extends Extension
         $drillImage = (string) ($_ENV['VORTOS_BACKUP_DRILL_IMAGE'] ?? 'postgres:18-alpine');
         // The shared network the drill container must join so the backup node can reach it by name.
         $drillNetwork = (string) ($_ENV['VORTOS_BACKUP_DRILL_NETWORK'] ?? '');
+        // What each drill container may take from the host it shares with production (ContainerResources):
+        // a memory ceiling (e.g. 3g) and a CPU ceiling (e.g. 1.0). Lower CPU priority, a process limit and
+        // being first in line for the OOM killer apply regardless.
+        $drillResources = new Definition(\Vortos\Backup\Drill\Container\ContainerResources::class);
+        $drillResources->setFactory([\Vortos\Backup\Drill\Container\ContainerResources::class, 'forDrill'])
+            ->setArguments([(string) ($_ENV['VORTOS_BACKUP_DRILL_MEMORY'] ?? ''), (string) ($_ENV['VORTOS_BACKUP_DRILL_CPUS'] ?? '')]);
         $drillAllowSharedHost = filter_var($_ENV['VORTOS_BACKUP_DRILL_ALLOW_SHARED_HOST'] ?? false, FILTER_VALIDATE_BOOL);
         $primaryDsn = (string) ($_ENV['VORTOS_WRITE_DB_DSN'] ?? '');
         // Tables a restored drill database must contain rows in, comma-separated. Left empty the
@@ -515,6 +522,7 @@ final class BackupExtension extends Extension
                 ->setArgument('$runtime', new Reference(\Vortos\Backup\Drill\Container\ContainerRuntimeInterface::class))
                 ->setArgument('$image', $drillImage)
                 ->setArgument('$network', $drillNetwork !== '' ? $drillNetwork : null)
+                ->setArgument('$resources', $drillResources)
                 ->setPublic(false);
             $container->setAlias(DrillEnvironmentProvisionerInterface::class, \Vortos\Backup\Drill\Driver\Postgres\ContainerizedDatabaseProvisioner::class);
 
@@ -554,6 +562,7 @@ final class BackupExtension extends Extension
                 ->setArgument('$source', new Reference(Connection::class))
                 ->setArgument('$image', $drillImage)
                 ->setArgument('$network', $drillNetwork !== '' ? $drillNetwork : null)
+                ->setArgument('$resources', $drillResources)
                 ->setArgument('$pgdata', $drillPitrPgdata)
                 ->setPublic(false);
 
@@ -586,6 +595,7 @@ final class BackupExtension extends Extension
                 // The same invariants as every other drill (CollectInvariantChecksPass fills this).
                 ->setArgument('$invariantChecks', [])
                 ->setArgument('$network', $drillNetwork !== '' ? $drillNetwork : null)
+                ->setArgument('$resources', $drillResources)
                 ->setArgument('$timeoutSeconds', $drillPitrTimeout)
                 ->setPublic(false);
             $container->register(\Vortos\Backup\PgBackRest\PgBackRestLifecycle::class, \Vortos\Backup\PgBackRest\PgBackRestLifecycle::class)

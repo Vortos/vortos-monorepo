@@ -11,6 +11,7 @@ use Vortos\Backup\DR\ArchiverStatusReaderInterface;
 use Vortos\Backup\Runtime\ScheduleStateStoreInterface;
 use Vortos\Backup\DR\PitrAnchorReaderInterface;
 use Vortos\Backup\Drill\Container\ContainerExecInterface;
+use Vortos\Backup\Drill\Container\ContainerResources;
 use Vortos\Backup\Drill\Container\ContainerRuntimeInterface;
 use Vortos\Backup\Drill\DrillReportStoreInterface;
 use Vortos\Backup\Drill\InvariantCheck;
@@ -50,6 +51,7 @@ final class PgBackRestFactory
         iterable $invariantChecks = [],
         ?string $network = null,
         int $timeoutSeconds = 5400,
+        ?ContainerResources $resources = null,
     ): ?PgBackRestDrill {
         if ($client === null) {
             return null;
@@ -68,6 +70,7 @@ final class PgBackRestFactory
             $invariantChecks,
             $network,
             $timeoutSeconds,
+            resources: $resources,
         );
     }
 

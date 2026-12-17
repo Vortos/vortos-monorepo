@@ -62,6 +62,12 @@ validated at config time and asserted by the TCK (`Testing\*ConformanceTestCase`
 | `VORTOS_BACKUP_KEY_PREFIX` | `backups` | object key prefix |
 | `VORTOS_BACKUP_LOCK_DIR` | `<project>/var/backup-locks` | single-flight locks |
 | `VORTOS_BACKUP_MONGO_URI` | _(empty)_ | mongodump `--uri` |
+| `VORTOS_BACKUP_DRILL_NETWORK` | _(empty)_ | network the drill containers join; give drills their own, joined only by the backup node, never the data network |
+| `VORTOS_BACKUP_DRILL_MEMORY` | _(none)_ | memory ceiling per drill container (`3g`), swap included; must exceed the logical drill's 2 GiB data tmpfs by 256 MiB |
+| `VORTOS_BACKUP_DRILL_CPUS` | _(none)_ | CPU ceiling per drill container (`1.0`) |
+
+Every drill container also runs at a quarter of the default CPU weight, with a process limit of 1024 and an OOM
+score of 500, so on a host shared with production the drill yields CPU and is killed first (`ContainerResources`).
 
 ## pgBackRest (physical backups and the WAL archive)
 

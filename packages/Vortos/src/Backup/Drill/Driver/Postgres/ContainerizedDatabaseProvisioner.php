@@ -9,6 +9,7 @@ use RuntimeException;
 use Throwable;
 use Vortos\Backup\Domain\DatabaseEngine;
 use Vortos\Backup\Drill\Container\ContainerHandle;
+use Vortos\Backup\Drill\Container\ContainerResources;
 use Vortos\Backup\Drill\Container\ContainerRuntimeInterface;
 use Vortos\Backup\Drill\Container\ContainerSpec;
 use Vortos\Backup\Drill\DrillEnvironment;
@@ -71,6 +72,8 @@ final class ContainerizedDatabaseProvisioner implements DrillEnvironmentProvisio
          * the drill image to 17 or earlier.
          */
         private readonly string $dataMountPath = '/var/lib/postgresql',
+        /** What each drill container may take from the host (ContainerResources). */
+        private readonly ?ContainerResources $resources = null,
     ) {
     }
 
@@ -116,6 +119,7 @@ final class ContainerizedDatabaseProvisioner implements DrillEnvironmentProvisio
             command: ['postgres', '-c', 'fsync=off', '-c', 'full_page_writes=off', '-c', 'synchronous_commit=off'],
             tmpfsPath: $this->dataMountPath,
             tmpfsSizeBytes: $this->tmpfsSizeBytes,
+            resources: $this->resources,
         ));
 
         $dsn = sprintf(

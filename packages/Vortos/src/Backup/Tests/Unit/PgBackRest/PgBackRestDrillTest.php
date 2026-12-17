@@ -11,6 +11,7 @@ use Vortos\Backup\Domain\BackupKind;
 use Vortos\Backup\DR\RecoveryObjectives;
 use Vortos\Backup\Drill\Container\ContainerHandle;
 use Vortos\Backup\Drill\Container\ContainerRuntimeInterface;
+use Vortos\Backup\Drill\Container\ContainerResources;
 use Vortos\Backup\Drill\Container\ContainerSpec;
 use Vortos\Backup\Drill\DrillOutcome;
 use Vortos\Backup\Drill\InvariantCheck;
@@ -77,6 +78,7 @@ final class PgBackRestDrillTest extends TestCase
         self::assertSame(['/opt/vortos/pgbackrest.env' => '/run/vortos/pgbackrest.env'], $spec->readOnlyBinds);
         self::assertSame('0:0', $spec->user);
         self::assertSame('production-net', $spec->network);
+        self::assertSame(3 * 1024 ** 3, $spec->resources?->memoryBytes, 'the drill cannot grow past its ceiling on production\'s host');
         self::assertArrayHasKey(PgBackRestDrill::ORPHAN_LABEL, $spec->labels);
 
         $script = $spec->command[0];
@@ -226,6 +228,7 @@ final class PgBackRestDrillTest extends TestCase
             'production-net',
             timeoutSeconds: 60,
             pollMicroseconds: 0,
+            resources: ContainerResources::forDrill('3g', '1'),
         );
     }
 }

@@ -154,6 +154,15 @@ final class MessagingExtension extends Extension
         $container->register(\Vortos\Messaging\Doctor\MessagingDoctorCheck::class, \Vortos\Messaging\Doctor\MessagingDoctorCheck::class)
             ->setPublic(false);
 
+        $container->register(\Vortos\Messaging\Driver\Kafka\Provisioning\KafkaTopicListerInterface::class, \Vortos\Messaging\Driver\Kafka\Provisioning\RdKafkaTopicLister::class)
+            ->setPublic(false);
+        $container->register(\Vortos\Messaging\Driver\Kafka\Command\KafkaTopicsCommand::class, \Vortos\Messaging\Driver\Kafka\Command\KafkaTopicsCommand::class)
+            ->setArgument('$transports', new Reference(TransportRegistry::class))
+            ->setArgument('$consumers', new Reference(\Vortos\Messaging\Registry\ConsumerRegistry::class))
+            ->setArgument('$lister', new Reference(\Vortos\Messaging\Driver\Kafka\Provisioning\KafkaTopicListerInterface::class))
+            ->addTag('console.command')
+            ->setPublic(false);
+
         $container->register(\Vortos\Messaging\Driver\Kafka\Command\KafkaTailCommand::class, \Vortos\Messaging\Driver\Kafka\Command\KafkaTailCommand::class)
             ->setArgument('$transports', new Reference(TransportRegistry::class))
             ->setArgument('$sanitizer', new Reference(PayloadSanitizerInterface::class))

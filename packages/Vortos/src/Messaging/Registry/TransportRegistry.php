@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Vortos\Messaging\Registry;
 
-use Vortos\Messaging\Definition\Transport\AbstractTransportDefinition;
 use Vortos\Messaging\Registry\Exception\TransportNotFoundException;
 
 /**
@@ -17,10 +16,11 @@ use Vortos\Messaging\Registry\Exception\TransportNotFoundException;
 final readonly class TransportRegistry
 {
     public function __construct(
-        /** @var array<string, AbstractTransportDefinition> */
+        /** @var array<string, array<string, mixed>> each transport definition's toArray(), by transport name */
         public array $transports
     ) {}
 
+    /** @return array<string, mixed> */
     public function get(string $name): array
     {
         return $this->transports[$name] ?? throw TransportNotFoundException::forName($name);
@@ -31,13 +31,15 @@ final readonly class TransportRegistry
         return isset($this->transports[$name]);
     }
 
+    /** @return array<string, array<string, mixed>> */
     public function all(): array
     {
         return $this->transports;
     }
 
+    /** @return list<string> */
     public function names(): array
     {
-        return array_keys($this->transports);
+        return array_map('strval', array_keys($this->transports));
     }
 }

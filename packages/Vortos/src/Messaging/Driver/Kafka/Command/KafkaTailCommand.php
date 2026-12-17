@@ -195,7 +195,6 @@ final class KafkaTailCommand extends Command
             return [$transportName, ['dsn' => $brokers === '' ? '' : 'kafka://' . $brokers]];
         }
 
-        $transport = is_array($transport) ? $transport : [];
         $topic = $transport['subscription']['topic'] ?? $transportName;
         if ($explicit !== '') {
             $dsn = (string) ($transport['dsn'] ?? '');

@@ -84,7 +84,7 @@ final class KafkaHealthCheck implements HealthCheckInterface
         $seen = [];
 
         foreach ($this->transports->all() as $name => $transport) {
-            if (!is_array($transport) || !str_starts_with((string) ($transport['dsn'] ?? ''), 'kafka://')) {
+            if (!str_starts_with((string) ($transport['dsn'] ?? ''), 'kafka://')) {
                 continue;
             }
             $key = hash('sha256', serialize([$transport['dsn'], $transport['security'] ?? []]));

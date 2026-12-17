@@ -2743,12 +2743,6 @@ parameters:
 			path: packages/Vortos/src/Messaging/Driver/InMemory/Runtime/InMemoryProducer.php
 
 		-
-			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
-			identifier: function.alreadyNarrowedType
-			count: 1
-			path: packages/Vortos/src/Messaging/Driver/Kafka/Command/KafkaTailCommand.php
-
-		-
 			message: '#^Property RdKafka\\Message\:\:\$headers \(array\<string, string\>\) on left side of \?\? is not nullable\.$#'
 			identifier: nullCoalesce.property
 			count: 1
@@ -3041,30 +3035,6 @@ parameters:
 			identifier: missingType.iterableValue
 			count: 1
 			path: packages/Vortos/src/Messaging/Registry/ProducerRegistry.php
-
-		-
-			message: '#^Method Vortos\\Messaging\\Registry\\TransportRegistry\:\:all\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: packages/Vortos/src/Messaging/Registry/TransportRegistry.php
-
-		-
-			message: '#^Method Vortos\\Messaging\\Registry\\TransportRegistry\:\:get\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: packages/Vortos/src/Messaging/Registry/TransportRegistry.php
-
-		-
-			message: '#^Method Vortos\\Messaging\\Registry\\TransportRegistry\:\:get\(\) should return array but returns Vortos\\Messaging\\Definition\\Transport\\AbstractTransportDefinition\.$#'
-			identifier: return.type
-			count: 1
-			path: packages/Vortos/src/Messaging/Registry/TransportRegistry.php
-
-		-
-			message: '#^Method Vortos\\Messaging\\Registry\\TransportRegistry\:\:names\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: packages/Vortos/src/Messaging/Registry/TransportRegistry.php
 
 		-
 			message: '#^Method Vortos\\Messaging\\Retry\\RetryPolicy\:\:fromArray\(\) has parameter \$config with no value type specified in iterable type array\.$#'

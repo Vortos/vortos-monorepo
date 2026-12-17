@@ -109,9 +109,10 @@ abstract class AbstractConsumerDefinition
     }
 
     /**
-     * Name of the transport to use as the dead-letter destination.
-     * Messages that exhaust all retry attempts are routed here.
-     * Must reference a registered transport name.
+     * A transport that ALSO receives each dead letter, for something that consumes dead letters from the broker.
+     * Messages that exhaust all retry attempts are always written to the database dead-letter store first
+     * (vortos:dlq:list, vortos:dlq:replay); this is a copy, not the store. Must name a registered transport: the
+     * container refuses to build otherwise.
      */
     public function dlq(string $dlqTransportName):static
     {

@@ -303,6 +303,15 @@ final class MessagingConfigCompilerPass implements CompilerPassInterface
                     "Consumer '{$consumerName}' references transport '{$consumerName}' which is not registered"
                 );
             }
+
+            // Its dead letters are produced to this transport after they are written to the database. Unregistered,
+            // every dead letter logged a production failure instead, quietly, for as long as nobody read the log.
+            $dlq = (string) ($consumerConfig['dlq'] ?? '');
+            if ($dlq !== '' && !isset($transportDefinitions[$dlq])) {
+                throw new LogicException(
+                    "Consumer '{$consumerName}' dead-letters to transport '{$dlq}', which is not registered. Register it, or drop ->dlq(): dead letters are always kept in the database (vortos:dlq:list, vortos:dlq:replay)."
+                );
+            }
         }
 
         foreach ($producerDefinitions as $producerName => $producer) {

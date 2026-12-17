@@ -115,4 +115,36 @@ final class EmailOutboxStoreTest extends TestCase
         $this->assertTrue($entry->isDead());
         $this->assertSame(3, $entry->attemptCount);
     }
+
+    public function test_only_an_undelivered_email_can_be_resent_or_dismissed(): void
+    {
+        $sql  = [];
+        $conn = $this->createMock(Connection::class);
+        $conn->method('executeStatement')->willReturnCallback(function (string $q) use (&$sql) {
+            $sql[] = $q;
+            return 0; // already resent by someone else, or never dead
+        });
+        $store = $this->makeStore($conn);
+
+        $this->assertFalse($store->requeue('id-1'));
+        $this->assertFalse($store->dismiss('id-1'));
+        $this->assertStringContainsString("status = 'dead'", $sql[0]);
+        $this->assertStringContainsString("attempt_count = 0", $sql[0]);
+        $this->assertStringContainsString("status = 'dead'", $sql[1]);
+    }
+
+    public function test_an_undelivered_email_lists_every_recipient_and_its_subject(): void
+    {
+        $conn = $this->createMock(Connection::class);
+        $conn->method('fetchAllAssociative')->willReturn([[
+            'id' => 'id-1', 'attempt_count' => 13, 'last_error' => 'down', 'created_at' => '2026-12-18 01:00:00',
+            'payload' => json_encode(['to' => [['address' => 'a@example.com', 'name' => null]], 'cc' => [], 'bcc' => [['address' => 'b@example.com', 'name' => 'B']], 'subject' => 'Your entry']),
+        ]]);
+
+        $email = $this->makeStore($conn)->undelivered()[0];
+
+        $this->assertSame(['a@example.com', 'b@example.com'], $email->recipients);
+        $this->assertSame('Your entry', $email->subject);
+        $this->assertSame(13, $email->attemptCount);
+    }
 }

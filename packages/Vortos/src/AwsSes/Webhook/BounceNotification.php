@@ -16,7 +16,11 @@ final class BounceNotification
         private readonly string $diagnosticCode,
         private readonly DateTimeImmutable $timestamp,
         private readonly ?string $feedbackId = null,
+        /** SES's id for the email that bounced: the outbox row records it when the email is sent. */
+        private readonly ?string $messageId = null,
     ) {}
+
+    public function messageId(): ?string { return $this->messageId; }
 
     public function recipient(): EmailAddress { return $this->recipient; }
 

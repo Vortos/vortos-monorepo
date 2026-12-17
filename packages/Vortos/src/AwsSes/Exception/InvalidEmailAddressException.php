@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Vortos\AwsSes\Exception;
 
-final class InvalidEmailAddressException extends \InvalidArgumentException
+final class InvalidEmailAddressException extends \InvalidArgumentException implements PermanentDeliveryFailure
 {
     public static function forAddress(string $address): self
     {

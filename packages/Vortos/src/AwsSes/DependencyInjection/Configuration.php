@@ -143,6 +143,11 @@ final class Configuration implements ConfigurationInterface
                             ->info('Maximum allowed SNS webhook body size in bytes. Requests exceeding this return HTTP 413.')
                             ->min(1024)
                         ->end()
+                        ->arrayNode('allowed_topic_arns')
+                            ->info('SNS topics whose notifications are accepted. Empty refuses every notification.')
+                            ->scalarPrototype()->end()
+                            ->defaultValue([])
+                        ->end()
                     ->end()
                 ->end()
 

@@ -41,12 +41,60 @@ final class SnsWebhookControllerTest extends TestCase
         ?BounceHandlerInterface $bounceHandler = null,
         ?ComplaintHandlerInterface $complaintHandler = null,
         int $maxBodyBytes = 65536,
+        array $allowedTopics = ['arn:aws:sns:us-east-1:123:ses'],
+        ?\Closure $confirm = null,
     ): SnsWebhookController {
         $verifier        = $verificationPasses ? $this->passingVerifier() : $this->failingVerifier();
         $bounceRunner    = new BounceHandlerRunner($bounceHandler ? [$bounceHandler] : [], new NullLogger());
         $complaintRunner = new ComplaintHandlerRunner($complaintHandler ? [$complaintHandler] : [], new NullLogger());
 
-        return new SnsWebhookController($verifier, $bounceRunner, $complaintRunner, new NullLogger(), $maxBodyBytes);
+        return new SnsWebhookController($verifier, $bounceRunner, $complaintRunner, new NullLogger(), $maxBodyBytes, $allowedTopics, $confirm);
+    }
+
+    public function test_a_topic_we_did_not_subscribe_is_refused_even_with_a_valid_signature(): void
+    {
+        $handled = [];
+        $handler = new class($handled) implements BounceHandlerInterface {
+            public function __construct(private array &$seen) {}
+            public function handle(\Vortos\AwsSes\Webhook\BounceNotification $n): void { $this->seen[] = $n; }
+        };
+        $payload = $this->bouncePayload();
+        $payload['TopicArn'] = 'arn:aws:sns:us-east-1:999:strangers-topic';
+
+        $response = $this->makeController(bounceHandler: $handler)($this->makeRequest($payload));
+
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertSame([], $handled);
+    }
+
+    public function test_with_no_topics_allowed_every_notification_is_refused(): void
+    {
+        $response = $this->makeController(allowedTopics: [])($this->makeRequest($this->bouncePayload()));
+
+        $this->assertSame(403, $response->getStatusCode());
+    }
+
+    public function test_a_subscription_to_our_topic_is_confirmed_by_opening_its_url(): void
+    {
+        $opened  = [];
+        $confirm = function (string $url) use (&$opened): bool { $opened[] = $url; return true; };
+        $payload = ['Type' => 'SubscriptionConfirmation', 'TopicArn' => 'arn:aws:sns:us-east-1:123:ses',
+            'SubscribeURL' => 'https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=t'];
+
+        $response = $this->makeController(confirm: $confirm)($this->makeRequest($payload));
+
+        $this->assertSame(['https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=t'], $opened);
+        $this->assertStringContainsString('confirmed', (string) $response->getContent());
+    }
+
+    public function test_only_https_sns_hosts_are_ever_opened(): void
+    {
+        $this->assertTrue(SnsWebhookController::isSnsUrl('https://sns.eu-west-1.amazonaws.com/?Action=ConfirmSubscription'));
+        $this->assertFalse(SnsWebhookController::isSnsUrl('http://sns.eu-west-1.amazonaws.com/'));
+        $this->assertFalse(SnsWebhookController::isSnsUrl('https://sns.eu-west-1.amazonaws.com.evil.test/'));
+        $this->assertFalse(SnsWebhookController::isSnsUrl('https://evil.test/sns.us-east-1.amazonaws.com'));
+        $this->assertFalse(SnsWebhookController::isSnsUrl('https://user:pw@sns.us-east-1.amazonaws.com/'));
+        $this->assertFalse(SnsWebhookController::isSnsUrl('https://sns.us-east-1.amazonaws.com:8443/'));
     }
 
     private function makeRequest(array $body): Request

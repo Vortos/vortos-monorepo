@@ -9,6 +9,7 @@ use Doctrine\DBAL\ParameterType;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Vortos\AwsSes\Contract\MailerInterface;
+use Vortos\AwsSes\Exception\PermanentDeliveryFailure;
 
 /**
  * Picks up pending outbox rows and delivers them via the mailer.
@@ -129,7 +130,8 @@ final class EmailOutboxRelay
 
     private function markFailed(string $id, \Throwable $error, int $attempt): void
     {
-        if ($attempt >= $this->maxDeliveryAttempts) {
+        // Blocked address, malformed address, SES rejected it: hours of retries would reach the same answer.
+        if ($attempt >= $this->maxDeliveryAttempts || $error instanceof PermanentDeliveryFailure) {
             $this->connection->executeStatement(
                 "UPDATE {$this->tableName}
                  SET status = 'dead', attempt_count = :attempt, last_error = :error

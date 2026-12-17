@@ -38,7 +38,40 @@ final class SnsWebhookController
         private readonly ComplaintHandlerRunner $complaintRunner,
         private readonly LoggerInterface $logger,
         private readonly int $maxBodyBytes = 65536,
+        /** @var list<string> */
+        private readonly array $allowedTopicArns = [],
+        /** @var (\Closure(string): bool)|null opens a SubscribeURL; null leaves confirming to a person */
+        private readonly ?\Closure $confirmSubscription = null,
     ) {}
+
+    /**
+     * Opens an SNS SubscribeURL, which is how SNS is told the endpoint accepts the subscription.
+     * Only an https URL on an SNS host is opened, with a short timeout.
+     *
+     * @return \Closure(string): bool
+     */
+    public static function defaultSubscriptionConfirmer(): \Closure
+    {
+        return static function (string $url): bool {
+            if (!self::isSnsUrl($url)) {
+                return false;
+            }
+            $context = stream_context_create(['http' => ['method' => 'GET', 'timeout' => 5, 'ignore_errors' => true]]);
+            $body = @file_get_contents($url, false, $context);
+
+            return is_string($body) && str_contains($body, 'ConfirmSubscriptionResponse');
+        };
+    }
+
+    public static function isSnsUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+
+        return is_array($parts)
+            && ($parts['scheme'] ?? '') === 'https'
+            && preg_match('/^sns(-fips)?\.[a-z0-9-]+\.amazonaws\.com$/', $parts['host'] ?? '') === 1
+            && !isset($parts['user']) && !isset($parts['pass']) && !isset($parts['port']);
+    }
 
     #[Route('/webhooks/aws/ses', name: 'vortos_aws_ses.sns_webhook', methods: ['POST'])]
     public function __invoke(Request $request): JsonResponse
@@ -66,6 +99,15 @@ final class SnsWebhookController
             return new JsonResponse(['error' => 'Signature verification failed'], Response::HTTP_FORBIDDEN);
         }
 
+        // A valid signature proves SNS sent it, not that it is our topic: anyone can create a topic and
+        // subscribe this URL, then report bounces that block real addresses.
+        $topic = is_string($payload['TopicArn'] ?? null) ? $payload['TopicArn'] : '';
+        if (!in_array($topic, $this->allowedTopicArns, true)) {
+            $this->logger->warning('SNS webhook refused: topic not allowed', ['topic_arn' => $topic]);
+
+            return new JsonResponse(['error' => 'Topic not allowed'], Response::HTTP_FORBIDDEN);
+        }
+
         $type = $payload['Type'] ?? '';
 
         return match ($type) {
@@ -77,12 +119,16 @@ final class SnsWebhookController
 
     private function handleSubscriptionConfirmation(array $payload): JsonResponse
     {
-        $this->logger->info('SNS SubscriptionConfirmation received — visit SubscribeURL to confirm', [
-            'topic_arn'    => $payload['TopicArn'] ?? '',
-            'subscribe_url' => $payload['SubscribeURL'] ?? '',
+        $url       = is_string($payload['SubscribeURL'] ?? null) ? $payload['SubscribeURL'] : '';
+        $confirmed = $this->confirmSubscription !== null && $url !== '' && ($this->confirmSubscription)($url);
+
+        // Warning either way: subscribing is rare, and a person should see it happen (or not).
+        $this->logger->warning($confirmed ? 'SNS subscription confirmed' : 'SNS subscription NOT confirmed: open SubscribeURL by hand', [
+            'topic_arn'     => $payload['TopicArn'] ?? '',
+            'subscribe_url' => $confirmed ? null : $url,
         ]);
 
-        return new JsonResponse(['status' => 'ok']);
+        return new JsonResponse(['status' => $confirmed ? 'confirmed' : 'unconfirmed']);
     }
 
     private function handleNotification(array $payload): JsonResponse
@@ -125,6 +171,7 @@ final class SnsWebhookController
                     diagnosticCode: $recipientData['diagnosticCode'] ?? '',
                     timestamp:      $timestamp,
                     feedbackId:     $bounce['feedbackId'] ?? null,
+                    messageId:      is_string($message['mail']['messageId'] ?? null) ? $message['mail']['messageId'] : null,
                 );
                 $this->bounceRunner->run($notification);
             } catch (\Throwable $e) {

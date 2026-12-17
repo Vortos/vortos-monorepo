@@ -529,6 +529,11 @@ final class AwsSesExtension extends Extension
 
         $container->setAlias(SignatureVerifierInterface::class, SnsSignatureVerifier::class)->setPublic(false);
 
+        $container->register('vortos_aws_ses.sns_subscription_confirmer', \Closure::class)
+            ->setFactory([SnsWebhookController::class, 'defaultSubscriptionConfirmer'])
+            ->setShared(true)
+            ->setPublic(false);
+
         $container->register(SnsWebhookController::class, SnsWebhookController::class)
             ->setArguments([
                 new Reference(SignatureVerifierInterface::class),
@@ -536,6 +541,8 @@ final class AwsSesExtension extends Extension
                 new Reference(ComplaintHandlerRunner::class),
                 new Reference(LoggerInterface::class),
                 $c['webhooks']['max_body_bytes'],
+                $c['webhooks']['allowed_topic_arns'],
+                new Reference('vortos_aws_ses.sns_subscription_confirmer'),
             ])
             ->addTag('vortos.api.controller')
             ->setShared(true)

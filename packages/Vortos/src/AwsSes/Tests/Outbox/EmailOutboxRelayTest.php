@@ -126,6 +126,45 @@ final class EmailOutboxRelayTest extends TestCase
         $this->assertStringContainsString("status = 'dead'", $executedSql[0]);
     }
 
+    public function test_a_failure_no_retry_can_fix_is_dead_at_once(): void
+    {
+        foreach ([
+            \Vortos\AwsSes\Exception\MailSendException::fromSesError('MessageRejected', 'Email address is not verified.'),
+            \Vortos\AwsSes\Exception\SuppressionListException::forAddresses([new \Vortos\AwsSes\ValueObject\EmailAddress('gone@example.com')]),
+        ] as $failure) {
+            $executedSql = [];
+            $conn = $this->createMock(Connection::class);
+            $conn->method('executeQuery')->willReturn($this->makeResult([$this->makeRow(attemptCount: 0)]));
+            $conn->method('executeStatement')->willReturnCallback(function ($sql) use (&$executedSql) {
+                $executedSql[] = $sql;
+                return 1;
+            });
+            $mailer = $this->createMock(MailerInterface::class);
+            $mailer->method('send')->willThrowException($failure);
+
+            $this->makeRelay($conn, $mailer)->relay();
+
+            $this->assertStringContainsString("status = 'dead'", $executedSql[0], get_class($failure));
+        }
+    }
+
+    public function test_an_outage_is_retried_not_given_up(): void
+    {
+        $executedSql = [];
+        $conn = $this->createMock(Connection::class);
+        $conn->method('executeQuery')->willReturn($this->makeResult([$this->makeRow(attemptCount: 0)]));
+        $conn->method('executeStatement')->willReturnCallback(function ($sql) use (&$executedSql) {
+            $executedSql[] = $sql;
+            return 1;
+        });
+        $mailer = $this->createMock(MailerInterface::class);
+        $mailer->method('send')->willThrowException(\Vortos\AwsSes\Exception\MailSendException::fromSesError('ServiceUnavailable', 'down'));
+
+        $this->makeRelay($conn, $mailer)->relay();
+
+        $this->assertStringContainsString("status = 'pending'", $executedSql[0]);
+    }
+
     public function test_marks_row_pending_with_backoff_on_transient_failure(): void
     {
         $executedSql = [];

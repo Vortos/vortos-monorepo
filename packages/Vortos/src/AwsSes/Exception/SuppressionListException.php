@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Vortos\AwsSes\Exception;
 
-final class SuppressionListException extends \RuntimeException
+final class SuppressionListException extends \RuntimeException implements PermanentDeliveryFailure
 {
     /**
      * @param \Vortos\AwsSes\ValueObject\EmailAddress[] $addresses

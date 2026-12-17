@@ -11,4 +11,6 @@ enum OutboxStatus: string
     case Sent       = 'sent';
     case Failed     = 'failed';
     case Dead       = 'dead';
+    /** Was dead; a person looked at it and closed it without resending. */
+    case Dismissed  = 'dismissed';
 }

@@ -42,4 +42,20 @@ interface EmailOutboxStoreInterface
      * Returns null if the row does not exist or has not yet been sent by the relay.
      */
     public function findByAwsMessageId(string $awsMessageId): ?OutboxEntry;
+
+    /**
+     * Emails the outbox gave up on (status dead), oldest first: retries ran out, or the failure was
+     * one no retry could fix. They stay until a person resends or dismisses them.
+     *
+     * @return list<\Vortos\AwsSes\Outbox\UndeliveredEmail>
+     */
+    public function undelivered(int $limit = 100): array;
+
+    public function countUndelivered(): int;
+
+    /** Back to the queue with a fresh set of attempts. False when it is not (or no longer) undelivered. */
+    public function requeue(string $outboxId): bool;
+
+    /** Closed by a person without resending. False when it is not (or no longer) undelivered. */
+    public function dismiss(string $outboxId): bool;
 }

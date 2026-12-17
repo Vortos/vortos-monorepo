@@ -63,6 +63,9 @@ final class PaddleInboxWorkerTest extends TestCase
     /** @var array<int, array{sql: string, params: array}> */
     private array $statements = [];
 
+    /** @var list<string> */
+    private array $claims = [];
+
     private function makeWorker(Connection $connection, array $handlers, int $maxAttempts = 5): PaddleInboxWorker
     {
         return new PaddleInboxWorker(
@@ -84,7 +87,12 @@ final class PaddleInboxWorkerTest extends TestCase
         $result->method('fetchAllAssociative')->willReturn($rows);
 
         $connection = $this->createMock(Connection::class);
-        $connection->method('executeQuery')->willReturn($result);
+        $connection->method('executeQuery')->willReturnCallback(
+            function (string $sql, array $params = []) use ($result) {
+                $this->claims[] = $sql;
+                return $result;
+            },
+        );
         $connection->method('executeStatement')->willReturnCallback(
             function (string $sql, array $params = []) {
                 $this->statements[] = ['sql' => $sql, 'params' => $params];
@@ -98,7 +106,8 @@ final class PaddleInboxWorkerTest extends TestCase
     private function makeRow(
         int     $id = 1,
         string  $eventType = 'subscription.created',
-        int     $attempts = 0,
+        // As the claim returns it: already counting the attempt about to run.
+        int     $attempts = 1,
         ?string $completedHandlers = null,
     ): array {
         return [
@@ -114,6 +123,7 @@ final class PaddleInboxWorkerTest extends TestCase
             ]),
             'attempts'           => $attempts,
             'completed_handlers' => $completedHandlers,
+            'received_at'        => '2024-06-01 12:00:00',
         ];
     }
 
@@ -144,7 +154,7 @@ final class PaddleInboxWorkerTest extends TestCase
     public function test_failed_handler_schedules_retry_and_row_stays_pending(): void
     {
         $handler = new RecordingHandler('subscription.created', throws: true);
-        $worker  = $this->makeWorker($this->makeConnection([$this->makeRow(attempts: 0)]), [$handler]);
+        $worker  = $this->makeWorker($this->makeConnection([$this->makeRow(attempts: 1)]), [$handler]);
 
         $this->assertSame(0, $worker->process());
 
@@ -161,7 +171,7 @@ final class PaddleInboxWorkerTest extends TestCase
     {
         $handler = new RecordingHandler('subscription.created', throws: true);
         $worker  = $this->makeWorker(
-            $this->makeConnection([$this->makeRow(attempts: 4)]),
+            $this->makeConnection([$this->makeRow(attempts: 5)]),
             [$handler],
             maxAttempts: 5,
         );
@@ -173,6 +183,33 @@ final class PaddleInboxWorkerTest extends TestCase
         $this->assertSame(5, $dead['params']['attempts']);
     }
 
+    public function test_claim_takes_rows_atomically_and_counts_the_attempt(): void
+    {
+        $worker = $this->makeWorker($this->makeConnection([]), [new RecordingHandler('subscription.created')]);
+
+        $worker->process();
+
+        $this->assertCount(1, $this->claims);
+        $sql = preg_replace('/\s+/', ' ', $this->claims[0]);
+        $this->assertStringStartsWith('UPDATE ', $sql, 'A bare SELECT ... FOR UPDATE holds no lock under autocommit.');
+        $this->assertStringContainsString('attempts = attempts + 1', $sql);
+        $this->assertStringContainsString('FOR UPDATE SKIP LOCKED', $sql);
+        $this->assertStringContainsString('RETURNING', $sql);
+    }
+
+    public function test_row_that_stopped_the_worker_on_every_attempt_is_dead_lettered_unrun(): void
+    {
+        // Five claims, five crashes, no result ever written: the sixth claim finds 6.
+        $handler = new RecordingHandler('subscription.created');
+        $worker  = $this->makeWorker($this->makeConnection([$this->makeRow(attempts: 6)]), [$handler], maxAttempts: 5);
+
+        $this->assertSame(0, $worker->process());
+        $this->assertSame(0, $handler->calls);
+        $dead = $this->lastStatementContaining(InboxStatus::Dead->value);
+        $this->assertNotNull($dead);
+        $this->assertSame(6, $dead['params']['attempts']);
+    }
+
     public function test_retry_skips_handlers_that_already_completed(): void
     {
         // Scenario: first attempt ran RecordingHandler successfully, then
@@ -181,7 +218,7 @@ final class PaddleInboxWorkerTest extends TestCase
         $first  = new RecordingHandler('subscription.created');
         $second = new SecondRecordingHandler('subscription.created');
 
-        $row    = $this->makeRow(attempts: 1, completedHandlers: json_encode([RecordingHandler::class]));
+        $row    = $this->makeRow(attempts: 2, completedHandlers: json_encode([RecordingHandler::class]));
         $worker = $this->makeWorker($this->makeConnection([$row]), [$first, $second]);
 
         $this->assertSame(1, $worker->process());

@@ -4015,12 +4015,6 @@ parameters:
 			path: packages/Vortos/src/Paddle/Inbox/PaddleInboxReplayStore.php
 
 		-
-			message: '#^Method Vortos\\Paddle\\Inbox\\PaddleInboxWorker\:\:fetchDueBatch\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: packages/Vortos/src/Paddle/Inbox/PaddleInboxWorker.php
-
-		-
 			message: '#^Method Vortos\\Paddle\\Inbox\\PaddleInboxWorker\:\:markDead\(\) has parameter \$completed with no value type specified in iterable type array\.$#'
 			identifier: missingType.iterableValue
 			count: 1

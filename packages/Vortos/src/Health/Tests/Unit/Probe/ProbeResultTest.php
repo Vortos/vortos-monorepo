@@ -59,7 +59,8 @@ final class ProbeResultTest extends TestCase
     {
         $r = ProbeResult::skipped('slow', ProbeKind::Readiness);
 
-        self::assertSame(ProbeStatus::Fail, $r->status);
+        // Not run is unknown, not failed: a skip must never page or fail a gate on its own.
+        self::assertSame(ProbeStatus::Warn, $r->status);
         self::assertTrue($r->skipped);
         self::assertSame('budget_exhausted', $r->errorCode);
         self::assertSame(0.0, $r->latencyMs);

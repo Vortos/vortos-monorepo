@@ -8,6 +8,7 @@ use Aws\Exception\AwsException;
 use Aws\SesV2\SesV2Client;
 use Vortos\Foundation\Health\Attribute\AsHealthCheck;
 use Vortos\Foundation\Health\Contract\HealthCheckInterface;
+use Vortos\Foundation\Health\Contract\HealthCheckKind;
 use Vortos\Foundation\Health\HealthResult;
 
 /**
@@ -19,8 +20,14 @@ use Vortos\Foundation\Health\HealthResult;
  *               or daily quota remaining < 10%
  *               or outbox pending count above threshold
  *   - unhealthy: GetAccount threw (no connectivity or suspended account)
+ *
+ * MONITORING, NOT READINESS. Mail leaves through the outbox, never on the request path, so SES being slow
+ * or down does not stop a single request from being served; readiness that included it took the whole
+ * app out of rotation whenever an external API call took longer than the probe deadline (2026-12-01:
+ * 258 ms and 602 ms GetAccount calls against a 250 ms deadline). It is reported at /health/monitor and
+ * can still page through a health-probe alert rule; a failure is a degradation (non-critical).
  */
-#[AsHealthCheck(critical: true, timeoutMs: 5000)]
+#[AsHealthCheck(critical: false, timeoutMs: 5000, kind: HealthCheckKind::Monitoring)]
 final class SesHealthCheck implements HealthCheckInterface
 {
     public function __construct(private readonly SesV2Client $client) {}

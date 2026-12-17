@@ -181,6 +181,76 @@ final class HealthAggregatorTest extends TestCase
         }
     }
 
+    public function testANonCriticalProbeThatOverrunsItsDeadlineIsAWarningNotAFailure(): void
+    {
+        // 2026-12-01: the kafka check stalled ~1 s every 15-60 min and took the app out of readiness.
+        $budget = new HealthBudget(perProbeDeadlineMs: 10, overallBudgetMs: 5000);
+        $agg = $this->aggregator(['kafka' => StubProbe::readiness('kafka')->nonCritical()->withSleep(30)], $budget);
+
+        $report = $agg->ready();
+
+        self::assertTrue($report->results[0]->timedOut);
+        self::assertSame(ProbeStatus::Warn, $report->results[0]->status);
+        self::assertSame(ProbeStatus::Warn, $report->overallStatus);
+        self::assertTrue($report->isHealthy());
+    }
+
+    public function testANonCriticalProbeThatThrowsIsAWarning(): void
+    {
+        $agg = $this->aggregator(['ses' => StubProbe::readiness('ses')->nonCritical()->withException(new \RuntimeException('down'))]);
+
+        $report = $agg->ready();
+
+        self::assertSame(ProbeStatus::Warn, $report->results[0]->status);
+        self::assertSame('probe_exception', $report->results[0]->errorCode);
+        self::assertTrue($report->isHealthy());
+    }
+
+    public function testACriticalProbeThatOverrunsStillFailsTheGate(): void
+    {
+        $budget = new HealthBudget(perProbeDeadlineMs: 10, overallBudgetMs: 5000);
+        $agg = $this->aggregator(['db' => StubProbe::readiness('db')->withSleep(30)], $budget);
+
+        self::assertSame(ProbeStatus::Fail, $agg->ready()->overallStatus);
+    }
+
+    public function testCriticalProbesRunFirstSoASlowNonCriticalOneCannotSkipThem(): void
+    {
+        $budget = new HealthBudget(perProbeDeadlineMs: 20, overallBudgetMs: 20);
+        $agg = $this->aggregator([
+            'kafka' => StubProbe::readiness('kafka')->nonCritical()->withSleep(50),
+            'db' => StubProbe::readiness('db'),
+            'redis' => StubProbe::readiness('redis'),
+        ], $budget);
+
+        $report = $agg->ready();
+        $byName = [];
+        foreach ($report->results as $result) {
+            $byName[$result->name] = $result;
+        }
+
+        self::assertSame(['db', 'redis', 'kafka'], array_map(static fn (ProbeResult $r): string => $r->name, $report->results));
+        self::assertSame(ProbeStatus::Pass, $byName['db']->status);
+        self::assertSame(ProbeStatus::Pass, $byName['redis']->status);
+        self::assertTrue($report->isHealthy(), 'a slow non-critical probe alone never fails readiness');
+    }
+
+    public function testASkippedProbeIsAWarningNotAFailure(): void
+    {
+        $budget = new HealthBudget(perProbeDeadlineMs: 20, overallBudgetMs: 20);
+        $agg = $this->aggregator([
+            'a-slow' => StubProbe::readiness('a-slow')->nonCritical()->withSleep(40),
+            'b-later' => StubProbe::readiness('b-later')->nonCritical(),
+        ], $budget);
+
+        $report = $agg->ready();
+        $skipped = array_values(array_filter($report->results, static fn (ProbeResult $r): bool => $r->skipped));
+
+        self::assertCount(1, $skipped);
+        self::assertSame(ProbeStatus::Warn, $skipped[0]->status);
+        self::assertTrue($report->isHealthy());
+    }
+
     public function testReadySingleFlightCoalescing(): void
     {
         $callCount = 0;

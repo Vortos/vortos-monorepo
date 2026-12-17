@@ -5,16 +5,18 @@ declare(strict_types=1);
 namespace Vortos\Health\Tests\Fixtures;
 
 use Vortos\Health\Probe\Capability\HealthCapability;
+use Vortos\Health\Probe\CriticalityAwareProbeInterface;
 use Vortos\Health\Probe\HealthProbeInterface;
 use Vortos\Health\Probe\ProbeKind;
 use Vortos\Health\Probe\ProbeResult;
 use Vortos\OpsKit\Driver\Capability\CapabilityDescriptor;
 
-final class StubProbe implements HealthProbeInterface
+final class StubProbe implements HealthProbeInterface, CriticalityAwareProbeInterface
 {
     private ?ProbeResult $fixedResult = null;
     private int $sleepMs = 0;
     private ?\Throwable $exception = null;
+    private bool $critical = true;
 
     public function __construct(
         private readonly string $probeName,
@@ -48,6 +50,19 @@ final class StubProbe implements HealthProbeInterface
         $clone->fixedResult = $result;
 
         return $clone;
+    }
+
+    public function nonCritical(): self
+    {
+        $clone = clone $this;
+        $clone->critical = false;
+
+        return $clone;
+    }
+
+    public function isCritical(): bool
+    {
+        return $this->critical;
     }
 
     public function withSleep(int $ms): self

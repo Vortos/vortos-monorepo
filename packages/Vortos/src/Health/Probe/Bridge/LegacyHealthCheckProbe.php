@@ -7,6 +7,7 @@ namespace Vortos\Health\Probe\Bridge;
 use Vortos\Foundation\Health\Contract\HealthCheckInterface;
 use Vortos\Foundation\Health\Contract\HealthCheckKind;
 use Vortos\Health\Probe\Capability\HealthCapability;
+use Vortos\Health\Probe\CriticalityAwareProbeInterface;
 use Vortos\Health\Probe\HealthProbeInterface;
 use Vortos\Health\Probe\ProbeKind;
 use Vortos\Health\Probe\ProbeResult;
@@ -22,7 +23,7 @@ use Vortos\OpsKit\Driver\Capability\CapabilityDescriptor;
  * the load-balancer pool. See {@see HealthCheckKind} for the reasoning and
  * {@see \Vortos\Health\DependencyInjection\Compiler\BridgeLegacyHealthChecksPass} for the mapping.
  */
-final class LegacyHealthCheckProbe implements HealthProbeInterface
+final class LegacyHealthCheckProbe implements HealthProbeInterface, CriticalityAwareProbeInterface
 {
     public function __construct(
         private readonly HealthCheckInterface $delegate,
@@ -39,6 +40,11 @@ final class LegacyHealthCheckProbe implements HealthProbeInterface
     public function kind(): ProbeKind
     {
         return $this->kind;
+    }
+
+    public function isCritical(): bool
+    {
+        return $this->critical;
     }
 
     public function check(): ProbeResult

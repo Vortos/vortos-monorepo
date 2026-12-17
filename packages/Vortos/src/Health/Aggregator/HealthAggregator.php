@@ -82,7 +82,12 @@ final class HealthAggregator
         $results = [];
         $overallStart = $this->nowMs();
 
-        foreach ($probes as $probe) {
+        // Critical probes first, so a budget spent by slow non-critical ones can only ever skip other
+        // non-critical ones. Stable: declaration order holds within each group.
+        $critical = array_values(array_filter($probes, self::isCritical(...)));
+        $nonCritical = array_values(array_filter($probes, static fn (HealthProbeInterface $p): bool => !self::isCritical($p)));
+
+        foreach ([...$critical, ...$nonCritical] as $probe) {
             $elapsed = $this->nowMs() - $overallStart;
 
             if ($elapsed >= $this->budget->overallBudgetMs) {
@@ -105,19 +110,15 @@ final class HealthAggregator
         } catch (\Throwable $e) {
             $elapsed = $this->nowMs() - $start;
 
-            return ProbeResult::fail(
-                $probe->name(),
-                $probe->kind(),
-                $elapsed,
-                'probe_exception',
-                ['exception' => $e::class],
-            );
+            return self::isCritical($probe)
+                ? ProbeResult::fail($probe->name(), $probe->kind(), $elapsed, 'probe_exception', ['exception' => $e::class])
+                : ProbeResult::warn($probe->name(), $probe->kind(), $elapsed, 'probe_exception', ['exception' => $e::class]);
         }
 
         $elapsed = $this->nowMs() - $start;
 
         if ($elapsed > $this->budget->perProbeDeadlineMs) {
-            return ProbeResult::timedOut($probe->name(), $probe->kind(), $elapsed, $this->budget->perProbeDeadlineMs);
+            return ProbeResult::timedOut($probe->name(), $probe->kind(), $elapsed, $this->budget->perProbeDeadlineMs, self::isCritical($probe));
         }
 
         return new ProbeResult(
@@ -130,6 +131,11 @@ final class HealthAggregator
             $result->timedOut,
             $result->skipped,
         );
+    }
+
+    private static function isCritical(HealthProbeInterface $probe): bool
+    {
+        return !$probe instanceof \Vortos\Health\Probe\CriticalityAwareProbeInterface || $probe->isCritical();
     }
 
     /** @param list<ProbeResult> $results */

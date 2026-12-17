@@ -73,8 +73,16 @@ final class CqrsExtension extends Extension
 
     private function registerValidator(ContainerBuilder $container): void
     {
+        // Constraint validators the application registers as services (autoconfigured below) are
+        // handed to the validator by class name, so they can have dependencies injected.
+        $container->registerForAutoconfiguration(\Symfony\Component\Validator\ConstraintValidatorInterface::class)
+            ->addTag('vortos.constraint_validator');
+
         $container->register(ValidatorInterface::class, ValidatorInterface::class)
             ->setFactory([SymfonyValidatorFactory::class, 'create'])
+            ->setArgument(0, new \Symfony\Component\DependencyInjection\Argument\ServiceLocatorArgument(
+                new \Symfony\Component\DependencyInjection\Argument\TaggedIteratorArgument('vortos.constraint_validator', null, null, true),
+            ))
             ->setShared(true)
             ->setPublic(false);
 

@@ -21,11 +21,23 @@ final class MetricDefinitionRegistry
     {
         foreach ($definitions as $definition) {
             if (isset($this->definitions[$definition->name])) {
-                throw new \InvalidArgumentException(sprintf('Duplicate metric definition "%s".', $definition->name));
+                // The same declaration twice is harmless and is how a package takes over a metric an
+                // application used to declare for it: identical type, labels and buckets mean one
+                // series. Anything different is two meanings for one name and stays fatal.
+                if (self::sameShape($this->definitions[$definition->name], $definition)) {
+                    continue;
+                }
+
+                throw new \InvalidArgumentException(sprintf('Duplicate metric definition "%s" with a different type, labels or buckets.', $definition->name));
             }
 
             $this->definitions[$definition->name] = $definition;
         }
+    }
+
+    private static function sameShape(MetricDefinition $a, MetricDefinition $b): bool
+    {
+        return $a->type === $b->type && $a->labelNames === $b->labelNames && $a->buckets === $b->buckets;
     }
 
     public function get(string $name): MetricDefinition

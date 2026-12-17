@@ -14,13 +14,13 @@ use Vortos\Metrics\Exception\MetricTypeMismatchException;
 
 final class MetricDefinitionRegistryTest extends TestCase
 {
-    public function test_rejects_duplicate_metric_names(): void
+    public function test_rejects_a_metric_name_declared_twice_with_different_shapes(): void
     {
         $this->expectException(\InvalidArgumentException::class);
 
         new MetricDefinitionRegistry([
             MetricDefinition::counter('orders_total', 'Total orders.'),
-            MetricDefinition::counter('orders_total', 'Duplicate orders.'),
+            MetricDefinition::gauge('orders_total', 'Duplicate orders.'),
         ]);
     }
 

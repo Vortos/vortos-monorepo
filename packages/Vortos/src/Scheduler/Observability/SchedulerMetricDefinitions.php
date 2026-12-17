@@ -77,6 +77,21 @@ final class SchedulerMetricDefinitions implements MetricDefinitionProviderInterf
                 ['result', 'schedule_id', 'tenant_id'],
             ),
             MetricDefinition::counter(
+                'vortos_scheduler_fire_requeued_total',
+                'Scheduled fires put back on the queue, by reason.',
+                ['reason', 'schedule_id', 'tenant_id'],
+            ),
+            MetricDefinition::counter(
+                'vortos_scheduler_fire_dead_lettered_total',
+                'Scheduled fires given up and dead-lettered, by reason.',
+                ['reason', 'schedule_id', 'tenant_id'],
+            ),
+            MetricDefinition::counter(
+                CardinalityGuardedSchedulerMetrics::OVERFLOW_METRIC,
+                'Schedule ids folded into the overflow series because the per-schedule label cap was reached.',
+                [],
+            ),
+            MetricDefinition::counter(
                 'vortos_scheduler_runs_pruned_total',
                 'Total fire-ledger rows deleted by pruneOldRuns(), auto or manual.',
                 ['tenant_id'],

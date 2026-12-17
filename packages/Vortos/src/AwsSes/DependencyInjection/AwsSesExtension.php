@@ -234,6 +234,10 @@ final class AwsSesExtension extends Extension
         }
 
         if ($c['observability']['metrics'] && interface_exists(MetricsInterface::class)) {
+            $container->register(\Vortos\AwsSes\Observability\AwsSesMetricDefinitions::class, \Vortos\AwsSes\Observability\AwsSesMetricDefinitions::class)
+                ->addTag(\Vortos\Metrics\Definition\MetricDefinitionProviderInterface::TAG)
+                ->setPublic(false);
+
             $container->register(MetricsMiddleware::class, MetricsMiddleware::class)
                 ->setArgument('$metrics', new Reference(MetricsInterface::class))
                 ->setArgument('$disabledSections', $c['observability']['metrics_disabled_for'])

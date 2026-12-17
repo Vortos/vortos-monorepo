@@ -22,15 +22,8 @@ use Vortos\Metrics\Adapter\OpenTelemetryMetrics;
 use Vortos\Metrics\Adapter\PrometheusMetrics;
 use Vortos\Metrics\Adapter\StatsDFlushListener;
 use Vortos\Metrics\Adapter\StatsDMetrics;
-use Vortos\Metrics\AutoInstrumentation\BackupMetricDefinitions;
-use Vortos\Metrics\AutoInstrumentation\CacheMetricDefinitions;
-use Vortos\Metrics\AutoInstrumentation\CqrsMetricDefinitions;
-use Vortos\Metrics\AutoInstrumentation\HttpMetricDefinitions;
+use Vortos\Metrics\Definition\KnownMetricDefinitionProviders;
 use Vortos\Metrics\AutoInstrumentation\HttpMetricsListener;
-use Vortos\Metrics\AutoInstrumentation\MessagingMetricDefinitions;
-use Vortos\Metrics\AutoInstrumentation\PersistenceMetricDefinitions;
-use Vortos\Metrics\AutoInstrumentation\SecurityMetricDefinitions;
-use Vortos\Metrics\AutoInstrumentation\SupervisorMetricDefinitions;
 use Vortos\Metrics\Config\MetricsAdapter;
 use Vortos\Metrics\Config\MetricsModule;
 use Vortos\Metrics\Contract\MetricsInterface;
@@ -457,16 +450,7 @@ final class MetricsExtension extends Extension
 
         // Built-in metric definition providers — collected at compile time by MetricDefinitionsCompilerPass.
         // External modules (e.g. vortos-feature-flags) register their own providers with the same tag.
-        foreach ([
-            BackupMetricDefinitions::class,
-            CacheMetricDefinitions::class,
-            CqrsMetricDefinitions::class,
-            HttpMetricDefinitions::class,
-            MessagingMetricDefinitions::class,
-            PersistenceMetricDefinitions::class,
-            SecurityMetricDefinitions::class,
-            SupervisorMetricDefinitions::class,
-        ] as $providerClass) {
+        foreach (KnownMetricDefinitionProviders::BUILT_IN as $providerClass) {
             $container->register($providerClass, $providerClass)
                 ->addTag(MetricDefinitionProviderInterface::TAG)
                 ->setPublic(false);

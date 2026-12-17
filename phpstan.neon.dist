@@ -13,6 +13,14 @@ parameters:
             - '*/Tests'
 
 services:
+    # Declare-then-emit: every metric the framework records must be declared by one of its definition
+    # providers (Vortos\Metrics\Definition\KnownMetricDefinitionProviders), with that type and labels.
+    # An undeclared metric is silently never published in production (FailSafeMetrics); seven backup
+    # gauges shipped that way.
+    -
+        class: Vortos\Metrics\PHPStan\DeclaredMetricRule
+        tags:
+            - phpstan.rules.rule
     # RC-2: only Vortos\Foundation\Process\ProcessLauncher may start a process. Credentials reached
     # argv (mongodump --uri with the password, readable via /proc/<pid>/cmdline) because ~20 call
     # sites spawned processes their own way; this makes bypassing the launcher a build failure.

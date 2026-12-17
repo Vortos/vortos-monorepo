@@ -23,7 +23,8 @@
         "vortos/vortos-cache": "Required for Redis-backed Prometheus storage (FrankenPHP multi-process)",
         "vortos/vortos-cqrs": "Required for CQRS command metrics auto-instrumentation",
         "vortos/vortos-messaging": "Required for event bus metrics auto-instrumentation",
-        "vortos/vortos-scheduler": "Required to refresh the operational outbox/DLQ gauges on a cadence under push adapters"
+        "vortos/vortos-scheduler": "Required to refresh the operational outbox/DLQ gauges on a cadence under push adapters",
+        "phpstan/phpstan": "Required to wire DeclaredMetricRule, which fails analysis when code emits a metric that is not declared"
     },
     "extra": {
         "vortos": {

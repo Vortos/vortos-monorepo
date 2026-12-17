@@ -28,6 +28,11 @@ final class SecurityMetricDefinitions implements MetricDefinitionProviderInterfa
                 ['policy', 'scope', 'controller'],
             ),
             MetricDefinition::counter(
+                'rate_limit_store_unavailable_total',
+                'Rate limit checks that could not reach their store, decided by the scope\'s failure mode.',
+                ['policy', 'scope', 'controller'],
+            ),
+            MetricDefinition::counter(
                 'quota_allowed_total',
                 'Total requests allowed by quota enforcement.',
                 ['quota', 'bucket', 'period', 'controller'],

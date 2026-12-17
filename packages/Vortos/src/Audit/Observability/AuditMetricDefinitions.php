@@ -47,6 +47,32 @@ final class AuditMetricDefinitions implements MetricDefinitionProviderInterface
                 'Audit records deleted from the hot table by retention (after archive).',
                 [],
             ),
+            MetricDefinition::counter(
+                'vortos_audit_exports_requested_total',
+                'Audit exports requested, by scope.',
+                ['scope'],
+            ),
+            MetricDefinition::counter(
+                'vortos_audit_exports_completed_total',
+                'Audit exports written in full.',
+                [],
+            ),
+            MetricDefinition::histogram(
+                'vortos_audit_export_records',
+                'Records in each completed audit export.',
+                [],
+                [10, 100, 1000, 10000, 100000, 1000000],
+            ),
+            MetricDefinition::counter(
+                'vortos_audit_exports_failed_total',
+                'Audit exports that failed.',
+                [],
+            ),
+            MetricDefinition::counter(
+                'vortos_audit_exports_gc_total',
+                'Expired audit export files removed.',
+                [],
+            ),
         ];
     }
 }

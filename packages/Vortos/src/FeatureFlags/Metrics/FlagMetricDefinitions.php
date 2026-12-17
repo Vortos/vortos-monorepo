@@ -42,6 +42,16 @@ final class FlagMetricDefinitions implements MetricDefinitionProviderInterface
                 'Total feature flag SDK exposures grouped by flag name and variant.',
                 ['flag', 'variant'],
             ),
+            // Unlabelled, as applications used to declare them themselves: an identical declaration
+            // in an app's config/metrics.php is accepted as the same metric.
+            MetricDefinition::counter(
+                FlagEvaluationMetrics::LEDGER_ROWS,
+                'Exposure rows appended to the first-party ledger. Evidence the pipeline is alive.',
+            ),
+            MetricDefinition::counter(
+                FlagEvaluationMetrics::LEDGER_WRITE_FAILURES,
+                'Exposure ledger flushes that threw: missing subjects make an experiment readout wrong, not unavailable.',
+            ),
         ];
     }
 }

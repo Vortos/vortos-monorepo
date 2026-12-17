@@ -18,11 +18,27 @@ final class FakePgBackRestExecutor implements PgBackRestExecutorInterface
 
     public string $image = 'docker.io/acme/db@sha256:' . 'ab12';
 
+    /** When set, answers every command instead of {@see $answers}: fn (list<string> $arguments): ?ExecResult (null: success, no output). */
+    public ?\Closure $responder = null;
+
     public function run(array $arguments, int $timeoutSeconds): ExecResult
     {
         $this->calls[] = $arguments;
+        if ($this->responder !== null) {
+            return ($this->responder)($arguments) ?? new ExecResult(0, '', '');
+        }
 
         return $this->answers[$arguments[0]] ?? new ExecResult(0, '', '');
+    }
+
+    /** @var list<string> */
+    public array $removed = [];
+
+    public function removeFile(string $absolutePath, int $timeoutSeconds): ExecResult
+    {
+        $this->removed[] = $absolutePath;
+
+        return new ExecResult(0, '', '');
     }
 
     public function databaseImage(): string

@@ -76,6 +76,14 @@ final class PgBackRestFactory
         return $client === null || $drill === null ? null : new PgBackRestLifecycle($client, $drill);
     }
 
+    /** Null unless an off-site repository is declared and fed by copy (PgBackRestOffsite walCopyConfig). */
+    public function walCopier(?PgBackRestClient $client, BackupEventSinkInterface $events): ?PgBackRestWalCopier
+    {
+        return $client !== null && $client->repository()->offsite?->isWalCopied() === true
+            ? new PgBackRestWalCopier($client, $this->loader->environment(), $events)
+            : null;
+    }
+
     /** Null unless pgBackRest is declared with its archive-push-queue-max. */
     public function archiveQueueWatch(
         ArchiverStatusReaderInterface $archiver,

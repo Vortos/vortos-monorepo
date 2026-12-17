@@ -180,10 +180,28 @@ final class PgBackRestRepositoryInspectorTest extends TestCase
         self::assertSame([], $this->executor->calls);
     }
 
-    private function inspector(string $now, PgBackRestRepositoryRole $role = PgBackRestRepositoryRole::Primary, ?ImmutabilityAudit $audit = null): PgBackRestRepositoryInspector
+    public function testAnOffsiteCopyFedByTheCopierMayTrailByAnHourButNoMore(): void
+    {
+        // The copier runs every 30 s and catches up after a burst: a few segments behind is normal, not a gap.
+        $this->serverArchived = '0000000100000015000003D0';
+        $behind = $this->inspector('2026-10-14 12:00:00', PgBackRestRepositoryRole::Offsite, new ImmutabilityAudit([], []), copied: true)->assess();
+        self::assertSame(PgBackRestRepositoryStatus::Healthy, $behind->status, implode('; ', $behind->problems));
+        self::assertSame(5, $behind->facts['archive_lag_segments']);
+
+        $this->serverArchived = '000000010000001500000408';
+        $stalled = $this->inspector('2026-10-14 12:00:00', PgBackRestRepositoryRole::Offsite, new ImmutabilityAudit([], []), copied: true)->assess();
+        self::assertSame(PgBackRestRepositoryStatus::Failing, $stalled->status);
+        self::assertStringContainsString('the WAL copier (vortos:backup:pgbackrest-wal-copy) cannot reach the off-site repository or is not running', $stalled->problems[0]);
+    }
+
+    private function inspector(string $now, PgBackRestRepositoryRole $role = PgBackRestRepositoryRole::Primary, ?ImmutabilityAudit $audit = null, bool $copied = false): PgBackRestRepositoryInspector
     {
         $offsite = $role === PgBackRestRepositoryRole::Offsite
-            ? new PgBackRestOffsite(2, 'acme-pgbackrest-offsite', 'https://s3.us-west-004.backblazeb2.com', 'us-west-004', 21)
+            ? new PgBackRestOffsite(
+                2, 'acme-pgbackrest-offsite', 'https://s3.us-west-004.backblazeb2.com', 'us-west-004', 21,
+                walCopyConfig: $copied ? '/etc/pgbackrest/offsite-copy.conf' : null,
+                primaryArchiveConfig: $copied ? '/etc/pgbackrest/archive-primary.conf' : null,
+            )
             : null;
         $auditor = $audit === null ? null : new class ($audit) implements OffsiteImmutabilityAuditorInterface {
             public function __construct(private ImmutabilityAudit $audit) {}

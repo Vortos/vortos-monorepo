@@ -39,6 +39,11 @@ final class PgBackRestRepositoryInspector
 {
     /** Segments the repository may trail the server by: async push hands over in small batches. */
     public const MAX_ARCHIVE_LAG_SEGMENTS = 2;
+    /**
+     * For an off-site repository fed by the WAL copier, which copies every 30 s and can be some way behind
+     * after a burst of writes: an hour of WAL at the one-segment-a-minute minimum archive_timeout forces.
+     */
+    public const MAX_COPIED_ARCHIVE_LAG_SEGMENTS = 60;
     private const HORIZON_DAYS = 32;
 
     public function __construct(
@@ -197,6 +202,18 @@ final class PgBackRestRepositoryInspector
         $behind = $archived->sequence($segmentBytes)
             - WalFileName::parse($info->archiveMax)->sequence($segmentBytes);
         $facts['archive_lag_segments'] = $behind;
+
+        if ($this->role === PgBackRestRepositoryRole::Offsite && $this->client?->repository()->offsite?->isWalCopied() === true) {
+            return $behind > self::MAX_COPIED_ARCHIVE_LAG_SEGMENTS
+                ? [sprintf(
+                    'the server reports %s archived but the off-site archive ends at %s, %d segments earlier: the WAL copier '
+                    . '(vortos:backup:pgbackrest-wal-copy) cannot reach the off-site repository or is not running',
+                    $server->lastArchivedWal,
+                    $info->archiveMax,
+                    $behind,
+                )]
+                : [];
+        }
 
         return $behind > self::MAX_ARCHIVE_LAG_SEGMENTS
             ? [sprintf(

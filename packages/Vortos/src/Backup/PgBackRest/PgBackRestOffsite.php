@@ -22,6 +22,14 @@ use InvalidArgumentException;
  * be read back. Bucket, endpoint, retention and cipher are pgBackRest's own configuration, as for the
  * primary; the application's contract test holds the two in step.
  *
+ * WAL REACHES IT BY COPY, NOT LIVE ({@see $walCopyConfig}). pgBackRest's archive-push sends every segment to
+ * every repository and tells PostgreSQL "archived" only when all of them have it. With the off-site copy in
+ * the archive_command, an outage at its provider (2026-12-17: Backblaze's daily cap) stalls archiving for
+ * the primary too; WAL queues, and at archive-push-queue-max pgBackRest DROPS it, from both repositories
+ * (measured: the dropped segments never reached repo1). So the server archives to the primary alone, and
+ * {@see PgBackRestWalCopier} copies each segment from the primary into this repository with a config file
+ * that names only it. An outage here then delays the off-site copy and nothing else.
+ *
  * {@see $minimumLockDays} is the shortest default retention the bucket may carry. It must outlast the
  * oldest backup a restore inside the retention window needs — retention plus one full-backup cycle — or
  * an attacker can still destroy the start of the chain.
@@ -42,6 +50,21 @@ final readonly class PgBackRestOffsite
          * in the database container.
          */
         public string $auditCredentialEnvPrefix = 'VORTOS_BACKUP_OFFSITE_AUDIT',
+        /**
+         * Absolute path, inside the database container, of a pgBackRest config file that declares this
+         * repository alone (under its own index, so its key env vars apply). Set when the server's
+         * archive_command pushes to the primary only; the WAL copier then pushes here with this file.
+         * Null: the archive_command pushes to both repositories itself (not recommended, see above).
+         */
+        public ?string $walCopyConfig = null,
+        /**
+         * The config file the server's archive_command uses, declaring the primary alone. Required with
+         * {@see $walCopyConfig}: `pgbackrest check` (which has no --repo) runs with it, so it proves what the
+         * server really does instead of waiting for a segment the copier has not copied yet.
+         */
+        public ?string $primaryArchiveConfig = null,
+        /** Where, inside the database container, the copier puts one segment between fetching and pushing it. */
+        public string $walCopySpoolPath = '/var/spool/pgbackrest/offsite-copy',
     ) {
         if ($repo < 2 || $repo > 256) {
             throw new InvalidArgumentException(sprintf('The off-site pgBackRest repository index must be 2-256 (repo1 is the primary), got %d.', $repo));
@@ -58,8 +81,26 @@ final readonly class PgBackRestOffsite
         if ($minimumLockDays < 1) {
             throw new InvalidArgumentException('The off-site repository needs a lock of at least one day; without one it protects nothing.');
         }
+        if (($walCopyConfig === null) !== ($primaryArchiveConfig === null)) {
+            throw new InvalidArgumentException('Off-site WAL copying needs both walCopyConfig (this repository alone) and primaryArchiveConfig (the archive_command\'s, the primary alone).');
+        }
+        if ($primaryArchiveConfig !== null && (preg_match('#^/[A-Za-z0-9_./-]+\.conf$#', $primaryArchiveConfig) !== 1 || str_contains($primaryArchiveConfig, '..'))) {
+            throw new InvalidArgumentException(sprintf('Primary archive config must be an absolute path to a .conf file, got "%s".', $primaryArchiveConfig));
+        }
+        if ($walCopyConfig !== null && (preg_match('#^/[A-Za-z0-9_./-]+\.conf$#', $walCopyConfig) !== 1 || str_contains($walCopyConfig, '..'))) {
+            throw new InvalidArgumentException(sprintf('Off-site WAL copy config must be an absolute path to a .conf file, got "%s".', $walCopyConfig));
+        }
+        if (preg_match('#^/[A-Za-z0-9_./-]+$#', $walCopySpoolPath) !== 1 || str_contains($walCopySpoolPath, '..') || rtrim($walCopySpoolPath, '/') === '') {
+            throw new InvalidArgumentException(sprintf('Off-site WAL copy spool must be an absolute directory path, got "%s".', $walCopySpoolPath));
+        }
         if (preg_match('/^[A-Z][A-Z0-9_]*$/', $auditCredentialEnvPrefix) !== 1) {
             throw new InvalidArgumentException(sprintf('Audit credential env prefix must be an env name prefix, got "%s".', $auditCredentialEnvPrefix));
         }
+    }
+
+    /** Whether WAL reaches this repository through the copier rather than the server's archive_command. */
+    public function isWalCopied(): bool
+    {
+        return $this->walCopyConfig !== null;
     }
 }

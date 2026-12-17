@@ -15,6 +15,9 @@ interface PgBackRestExecutorInterface
      */
     public function run(array $arguments, int $timeoutSeconds): ExecResult;
 
+    /** Remove one file where the cluster lives (the WAL copier's spooled segment); a missing file is not an error. */
+    public function removeFile(string $absolutePath, int $timeoutSeconds): ExecResult;
+
     /** The image the cluster runs — a drill restores with exactly this pgBackRest and server. */
     public function databaseImage(): string;
 }

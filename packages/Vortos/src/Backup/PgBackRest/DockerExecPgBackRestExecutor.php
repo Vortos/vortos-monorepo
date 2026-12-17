@@ -31,6 +31,16 @@ final class DockerExecPgBackRestExecutor implements PgBackRestExecutorInterface
         );
     }
 
+    public function removeFile(string $absolutePath, int $timeoutSeconds): ExecResult
+    {
+        if (!str_starts_with($absolutePath, '/') || str_contains($absolutePath, '..')) {
+            throw new \InvalidArgumentException(sprintf('"%s" is not an absolute path.', $absolutePath));
+        }
+        $container = $this->docker->findRunningByComposeService($this->repository->databaseService);
+
+        return $this->docker->exec($container->id, ['rm', '-f', '--', $absolutePath], $timeoutSeconds);
+    }
+
     public function databaseImage(): string
     {
         return $this->docker->findRunningByComposeService($this->repository->databaseService)->image;

@@ -127,8 +127,24 @@ versions stay, and pgBackRest's `--repo-target-time` reads the repository as it 
     ->pgBackRestDrill('0 5 * * 0', name: 'pgbackrest-offsite-drill', offsite: true))
 ```
 
-- pgBackRest pushes WAL to every repository; backups are per repository, so the copy has its own schedules.
-  A full and a drill are required at load.
+- Backups are per repository, so the copy has its own schedules. A full and a drill are required at load.
+- **Feed it WAL by copy, not from the archive_command** (`walCopyConfig` + `primaryArchiveConfig`). archive-push
+  reports a segment archived only once every repository it knows has it, so an outage at the off-site provider
+  stalls archiving to the primary too, and at `archive-push-queue-max` pgBackRest drops the WAL from both. Give
+  the server an archive config naming the primary alone, and a second config naming the copy alone (under its
+  own index, so its key env vars apply); run `vortos:backup:pgbackrest-wal-copy` beside the backup worker (never
+  inside it: an off-site backup waits for its last segment to be copied). It copies every segment newer than the
+  copy's newest, oldest first, timeline histories before segments; a failure stops at that segment and the next
+  tick retries, so nothing is skipped. `backup.offsite_wal_lagging` fires after an hour behind (warning) and a
+  day (critical); the probe allows 60 segments of lag. `check` uses the primary-only config; off-site backups
+  wait up to 10 minutes for their last segment.
+
+  ```php
+  offsite: new PgBackRestOffsite(repo: 2, /* ... */, walCopyConfig: '/etc/pgbackrest/offsite-copy.conf',
+      primaryArchiveConfig: '/etc/pgbackrest/archive-primary.conf'),
+  // postgresql.conf: archive_command = 'pgbackrest --config=/etc/pgbackrest/archive-primary.conf --stanza=main archive-push %p'
+  // the database image must create the copy spool (default /var/spool/pgbackrest/offsite-copy).
+  ```
 - With a copy declared, every command names its repository (`--repo=N`): unnamed, `info` merges both and a
   healthy primary would hide a stale copy.
 - The **`pgbackrest-offsite-repository` probe** judges the copy on its own schedules and archive, and reads

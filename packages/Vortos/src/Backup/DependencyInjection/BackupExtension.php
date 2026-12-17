@@ -601,6 +601,11 @@ final class BackupExtension extends Extension
                 ->setArgument('$state', new Reference(\Vortos\Backup\Runtime\ScheduleStateStoreInterface::class))
                 ->setArgument('$events', new Reference(BackupEventSinkInterface::class))
                 ->setPublic(false);
+            $container->register(\Vortos\Backup\PgBackRest\PgBackRestWalCopier::class, \Vortos\Backup\PgBackRest\PgBackRestWalCopier::class)
+                ->setFactory([new Reference(\Vortos\Backup\PgBackRest\PgBackRestFactory::class), 'walCopier'])
+                ->setArgument('$client', new Reference(\Vortos\Backup\PgBackRest\PgBackRestClient::class))
+                ->setArgument('$events', new Reference(BackupEventSinkInterface::class))
+                ->setPublic(false);
             $container->register('vortos.backup.pgbackrest.anchor_reader', \Vortos\Backup\DR\PitrAnchorReaderInterface::class)
                 ->setFactory([new Reference(\Vortos\Backup\PgBackRest\PgBackRestFactory::class), 'anchorReader'])
                 ->setArgument('$client', new Reference(\Vortos\Backup\PgBackRest\PgBackRestClient::class))
@@ -716,6 +721,11 @@ final class BackupExtension extends Extension
             ->setArgument('$inspector', new Reference(\Vortos\Backup\PgBackRest\PgBackRestRepositoryInspector::class))
             ->setArgument('$loader', new Reference(\Vortos\Backup\Config\BackupConfigLoader::class))
             ->setArgument('$offsiteInspector', new Reference('vortos.backup.pgbackrest.offsite_inspector'))
+            ->addTag('console.command')->setPublic(false);
+
+        $container->register(\Vortos\Backup\Console\BackupPgBackRestWalCopyCommand::class, \Vortos\Backup\Console\BackupPgBackRestWalCopyCommand::class)
+            ->setArgument('$copier', new Reference(\Vortos\Backup\PgBackRest\PgBackRestWalCopier::class, ContainerInterface::NULL_ON_INVALID_REFERENCE))
+            ->setArgument('$clock', new Reference(SystemClock::class))
             ->addTag('console.command')->setPublic(false);
 
         $container->register(\Vortos\Backup\DR\RecoveryObjectivesInspectorFactory::class, \Vortos\Backup\DR\RecoveryObjectivesInspectorFactory::class)
@@ -984,6 +994,16 @@ final class BackupExtension extends Extension
                 ->setArgument('$command', 'php bin/console vortos:backup:worker')
                 ->setArgument('$description', 'Vortos containerized backup lifecycle (backup/retention/drill)')
                 ->setArgument('$stopwaitsecs', 300)
+                ->setArgument('$drainDeadline', 25)
+                ->addTag(\Vortos\Docker\DependencyInjection\DockerExtension::WORKER_TAG)
+                ->setPublic(false);
+            // Beside it, never inside it: an off-site backup waits for WAL this copies. Idles where nothing
+            // is copied (no off-site repository fed by copy).
+            $container->register('vortos.backup.pgbackrest_wal_copy_process', \Vortos\Docker\Worker\WorkerProcessDefinition::class)
+                ->setArgument('$name', 'backup-wal-copy')
+                ->setArgument('$command', 'php bin/console vortos:backup:pgbackrest-wal-copy --interval=30')
+                ->setArgument('$description', 'Vortos off-site WAL copy (pgBackRest primary to off-site repository)')
+                ->setArgument('$stopwaitsecs', 330)
                 ->setArgument('$drainDeadline', 25)
                 ->addTag(\Vortos\Docker\DependencyInjection\DockerExtension::WORKER_TAG)
                 ->setPublic(false);

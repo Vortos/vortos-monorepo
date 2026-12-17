@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Vortos\Backup\PgBackRest;
 
+use DateTimeImmutable;
 use RuntimeException;
 use Vortos\Backup\Runtime\LifecycleOutcome;
 use Vortos\Backup\Schedule\BackupSchedule;
@@ -20,19 +21,35 @@ final class PgBackRestLifecycle
         private readonly PgBackRestDrill $drill,
     ) {}
 
-    public function execute(BackupSchedule $schedule): LifecycleOutcome
+    public function execute(BackupSchedule $schedule, ?DateTimeImmutable $occurrence = null): LifecycleOutcome
     {
         return match ($schedule->type) {
-            BackupScheduleType::PgBackRestFull => $this->backup(PgBackRestBackupType::Full, $schedule->repository),
-            BackupScheduleType::PgBackRestDifferential => $this->backup(PgBackRestBackupType::Differential, $schedule->repository),
+            BackupScheduleType::PgBackRestFull => $this->backup(PgBackRestBackupType::Full, $schedule->repository, $occurrence),
+            BackupScheduleType::PgBackRestDifferential => $this->backup(PgBackRestBackupType::Differential, $schedule->repository, $occurrence),
             BackupScheduleType::PgBackRestVerify => $this->verify($schedule->repository, $schedule->verifyScope),
             BackupScheduleType::PgBackRestDrill => $this->drill($schedule->environment, $schedule->repository),
             default => throw new RuntimeException(sprintf('Schedule "%s" is not a pgBackRest schedule.', $schedule->name)),
         };
     }
 
-    private function backup(PgBackRestBackupType $type, PgBackRestRepositoryRole $role): LifecycleOutcome
+    private function backup(PgBackRestBackupType $type, PgBackRestRepositoryRole $role, ?DateTimeImmutable $occurrence): LifecycleOutcome
     {
+        // Before taking one, ask the repository whether this occurrence's backup is already there. A
+        // retry after a failure that came AFTER the backup (the read-back below, a timeout while
+        // pgBackRest was finishing) would otherwise take the same backup twice.
+        if ($occurrence !== null) {
+            $landed = $this->landedSince($type, $role, $occurrence);
+            if ($landed !== null) {
+                return LifecycleOutcome::completed(sprintf(
+                    'pgBackRest %s%s %s already stored for the %s occurrence; not taken again',
+                    $role === PgBackRestRepositoryRole::Offsite ? 'off-site ' : '',
+                    $landed->type->value,
+                    $landed->label,
+                    $occurrence->format('Y-m-d H:i'),
+                ));
+            }
+        }
+
         $this->client->backup($type, $role);
         $newest = $this->client->info($role)->newest();
 
@@ -50,6 +67,21 @@ final class PgBackRestLifecycle
             self::bytes($newest->databaseBytes),
             self::bytes($newest->repositoryDeltaBytes),
         ));
+    }
+
+    /**
+     * A backup of at least the asked-for type that started at or after the occurrence: a full answers
+     * for a differential (it holds everything a differential would), never the other way round. A set
+     * pgBackRest marked with a checksum error does not count.
+     */
+    private function landedSince(PgBackRestBackupType $type, PgBackRestRepositoryRole $role, DateTimeImmutable $occurrence): ?PgBackRestBackupSet
+    {
+        $accepted = $type === PgBackRestBackupType::Full
+            ? [PgBackRestBackupType::Full]
+            : [PgBackRestBackupType::Full, PgBackRestBackupType::Differential];
+        $newest = $this->client->info($role)->newest(...$accepted);
+
+        return $newest !== null && $newest->startedAt >= $occurrence ? $newest : null;
     }
 
     private function verify(PgBackRestRepositoryRole $role, PgBackRestVerifyScope $scope): LifecycleOutcome

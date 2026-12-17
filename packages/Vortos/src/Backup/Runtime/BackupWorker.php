@@ -52,6 +52,8 @@ final class BackupWorker
          * timer can appear at any moment the database restarts; null where no recovery objective is declared.
          */
         private readonly ?\Vortos\Backup\Pitr\CheckpointerWaker $checkpointerWaker = null,
+        /** Keeps each failed attempt's reason beyond the log window; null records nothing. */
+        private readonly ?BackupRunFailureLogInterface $failures = null,
     ) {
         $this->schedules = array_values([...$schedules]);
     }
@@ -130,8 +132,13 @@ final class BackupWorker
 
     private function fire(BackupSchedule $schedule, ScheduleState $state, DateTimeImmutable $now): string
     {
+        // The occurrence this run is for: the first cron time after the last one fired. Every attempt
+        // at it — the first and each retry — names the same occurrence, so the runner can tell that a
+        // backup an earlier attempt already took is there. Unknown on a cold start.
+        $occurrence = $state->lastFiredAt === null ? null : $this->evaluator->nextDueAfter($schedule->cron, $state->lastFiredAt);
+
         try {
-            $outcome = $this->runner->execute($schedule);
+            $outcome = $this->runner->execute($schedule, $occurrence);
 
             // A skipped occurrence did not happen, so it is still owed. Leaving the watermark alone
             // keeps the schedule due, and the next tick retries once the lock clears — typically
@@ -152,6 +159,7 @@ final class BackupWorker
             return 'fired: ' . $outcome->summary;
         } catch (\Throwable $e) {
             $attempts = $state->consecutiveFailures + 1;
+            $this->recordFailure(BackupRunFailure::of($schedule, $occurrence, $attempts, $attempts >= $this->maxRetries, $e->getMessage(), $now));
 
             if ($attempts >= $this->maxRetries) {
                 // Give up until the next cron occurrence, and raise a dead-man alert.
@@ -165,6 +173,18 @@ final class BackupWorker
             $this->state->put($schedule->name, $state->failed($retryAfter));
 
             return sprintf('failed (attempt %d, retry after %s): %s', $attempts, $retryAfter->format('H:i:s'), $e->getMessage());
+        }
+    }
+
+    /**
+     * Best effort, never a reason to stop: a database that cannot take the row must not turn a failed
+     * backup into a crashed worker that takes no backups at all.
+     */
+    private function recordFailure(BackupRunFailure $failure): void
+    {
+        try {
+            $this->failures?->record($failure);
+        } catch (\Throwable) {
         }
     }
 

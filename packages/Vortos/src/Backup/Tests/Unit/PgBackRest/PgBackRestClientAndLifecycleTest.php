@@ -66,6 +66,35 @@ final class PgBackRestClientAndLifecycleTest extends TestCase
         self::assertStringContainsString('49.8 MiB added to the repository', $outcome->summary);
     }
 
+    /** 2026-11-15: the full landed, the read-back failed, the retry took a second full four minutes later. */
+    public function testARetryFindsThisOccurrencesBackupAlreadyStoredAndDoesNotTakeAnother(): void
+    {
+        // The fixture's diff started 2026-10-13 02:00:00 UTC (1791892800).
+        $outcome = $this->lifecycle()->execute($this->schedule(BackupScheduleType::PgBackRestDifferential), new DateTimeImmutable('2026-10-13 02:00:00 UTC'));
+
+        self::assertSame([['info', '--output=json']], $this->executor->calls, 'no second backup');
+        self::assertStringContainsString('already stored for the 2026-10-13 02:00 occurrence; not taken again', $outcome->summary);
+    }
+
+    public function testAFullIsTakenWhenOnlyAnOlderFullOrADifferentialExists(): void
+    {
+        // A differential since the occurrence does not answer for a full. (The fake repository still lists
+        // the diff as newest afterwards, so the read-back refuses; the calls are what this test is about.)
+        try {
+            $this->lifecycle()->execute($this->schedule(BackupScheduleType::PgBackRestFull), new DateTimeImmutable('2026-10-13 01:00:00 UTC'));
+        } catch (\RuntimeException) {
+        }
+
+        self::assertSame([['info', '--output=json'], ['backup', '--type=full'], ['info', '--output=json']], $this->executor->calls);
+    }
+
+    public function testABackupOlderThanTheOccurrenceDoesNotCount(): void
+    {
+        $this->lifecycle()->execute($this->schedule(BackupScheduleType::PgBackRestDifferential), new DateTimeImmutable('2026-10-14 02:00:00 UTC'));
+
+        self::assertSame([['info', '--output=json'], ['backup', '--type=diff'], ['info', '--output=json']], $this->executor->calls);
+    }
+
     public function testAFirstDifferentialPromotedToAFullIsStillTheBackupAskedFor(): void
     {
         $this->executor->answerInfo(PgBackRestInfoFixture::production()->json());

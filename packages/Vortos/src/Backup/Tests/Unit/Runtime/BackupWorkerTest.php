@@ -291,6 +291,75 @@ final class BackupWorkerTest extends TestCase
         $this->assertSame(BackupEvent::TYPE_FAILED, $events->events[array_key_last($events->events)]->type);
     }
 
+    /**
+     * 2026-11-15: a full landed, a later step failed, the retry took a second full. Every attempt at one
+     * occurrence names that occurrence, so the runner can see the backup is already there; and each
+     * failure's reason is kept in the database, because the logs that held it are kept for 14 days.
+     */
+    public function test_every_attempt_names_the_same_occurrence_and_each_failure_is_recorded(): void
+    {
+        $runner = new RecordingLifecycleRunner(failTimes: 2);
+        $failures = new RecordingFailureLog();
+        $worker = new BackupWorker(
+            [$this->schedule('30 2 * * 0')],
+            $runner,
+            $this->warmStore('nightly', '2026-11-08 02:30:00'),
+            $this->clock('2026-11-15 02:30:00'),
+            maxRetries: 5,
+            baseBackoffSeconds: 1,
+            failures: $failures,
+        );
+
+        $t = $this->at('2026-11-15 02:30:00');
+        for ($i = 0; $i < 3; $i++) {
+            $worker->tick($t);
+            $t = $t->modify('+5 minutes');
+        }
+
+        self::assertSame(3, $runner->calls);
+        self::assertSame(
+            ['2026-11-15 02:30', '2026-11-15 02:30', '2026-11-15 02:30'],
+            array_map(static fn (?DateTimeImmutable $o): string => $o?->format('Y-m-d H:i') ?? 'none', $runner->occurrences),
+        );
+        self::assertCount(2, $failures->rows);
+        self::assertSame([1, 2], array_map(static fn ($f): int => $f->attempt, $failures->rows));
+        self::assertSame('boom', $failures->rows[0]->error);
+        self::assertSame('2026-11-15 02:30', $failures->rows[0]->occurrence?->format('Y-m-d H:i'));
+        self::assertFalse($failures->rows[1]->gaveUp);
+    }
+
+    public function test_the_attempt_that_exhausts_the_retries_is_recorded_as_given_up(): void
+    {
+        $failures = new RecordingFailureLog();
+        $worker = new BackupWorker([$this->schedule('0 */6 * * *')], new RecordingLifecycleRunner(failTimes: 99), $this->warmStore('nightly', '2024-01-01 00:00:00'), $this->clock('2024-01-01 06:00:00'), maxRetries: 2, baseBackoffSeconds: 1, failures: $failures);
+
+        $worker->tick($this->at('2024-01-01 06:00:00'));
+        $worker->tick($this->at('2024-01-01 06:10:00'));
+
+        self::assertSame([false, true], array_map(static fn ($f): bool => $f->gaveUp, $failures->rows));
+    }
+
+    public function test_a_failure_log_that_cannot_write_never_stops_the_worker(): void
+    {
+        $log = new class implements \Vortos\Backup\Runtime\BackupRunFailureLogInterface {
+            public function record(\Vortos\Backup\Runtime\BackupRunFailure $failure): void { throw new \RuntimeException('database down'); }
+            public function recent(int $limit, ?DateTimeImmutable $since = null): array { return []; }
+        };
+        $worker = new BackupWorker([$this->schedule('0 */6 * * *')], new RecordingLifecycleRunner(failTimes: 1), $this->warmStore('nightly', '2024-01-01 00:00:00'), $this->clock('2024-01-01 06:00:00'), failures: $log);
+
+        $result = $worker->tick($this->at('2024-01-01 06:00:00'));
+
+        self::assertStringContainsString('failed (attempt 1', $result[0]['result']);
+    }
+
+    public function test_a_cold_start_has_no_occurrence_to_name(): void
+    {
+        $runner = new RecordingLifecycleRunner();
+        (new BackupWorker([$this->schedule('0 */6 * * *')], $runner, new InMemoryScheduleStateStore(), $this->clock('2024-01-01 06:00:00')))->tick($this->at('2024-01-01 06:00:00'));
+
+        self::assertSame([null], $runner->occurrences);
+    }
+
     /** A store already carrying a watermark — i.e. the warm path, where cron timing governs. */
     private function warmStore(string $scheduleName, string $lastFiredAt): InMemoryScheduleStateStore
     {
@@ -324,13 +393,16 @@ final class RecordingLifecycleRunner implements BackupLifecycleRunnerInterface
     /** @var list<string> */
     public array $executed = [];
     public int $calls = 0;
+    /** @var list<?DateTimeImmutable> the occurrence each call was for */
+    public array $occurrences = [];
 
     /** @param int $skipTimes leading occurrences that lose the single-flight race and do no work */
     public function __construct(private int $failTimes = 0, private int $skipTimes = 0) {}
 
-    public function execute(BackupSchedule $schedule): LifecycleOutcome
+    public function execute(BackupSchedule $schedule, ?DateTimeImmutable $occurrence = null): LifecycleOutcome
     {
         $this->calls++;
+        $this->occurrences[] = $occurrence;
         if ($this->failTimes > 0) {
             $this->failTimes--;
             throw new \RuntimeException('boom');
@@ -343,6 +415,22 @@ final class RecordingLifecycleRunner implements BackupLifecycleRunnerInterface
         $this->executed[] = $schedule->name;
 
         return LifecycleOutcome::completed('ok');
+    }
+}
+
+final class RecordingFailureLog implements \Vortos\Backup\Runtime\BackupRunFailureLogInterface
+{
+    /** @var list<\Vortos\Backup\Runtime\BackupRunFailure> */
+    public array $rows = [];
+
+    public function record(\Vortos\Backup\Runtime\BackupRunFailure $failure): void
+    {
+        $this->rows[] = $failure;
+    }
+
+    public function recent(int $limit, ?DateTimeImmutable $since = null): array
+    {
+        return array_reverse($this->rows);
     }
 }
 

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Vortos\Backup\Runtime;
 
+use DateTimeImmutable;
+use Vortos\Backup\Catalog\BackupCatalogReadModelInterface;
 use Vortos\Backup\Domain\BackupRequest;
 use Vortos\Backup\Domain\RetentionPolicy;
 use Vortos\Backup\Drill\DrillRunner;
@@ -28,13 +30,14 @@ final class BackupLifecycleRunner implements BackupLifecycleRunnerInterface
         private readonly string $storeKey,
         private readonly ?DrillRunner $drillRunner = null,
         private readonly ?\Vortos\Backup\PgBackRest\PgBackRestLifecycle $pgBackRest = null,
+        private readonly ?BackupCatalogReadModelInterface $catalog = null,
     ) {
     }
 
-    public function execute(BackupSchedule $schedule): LifecycleOutcome
+    public function execute(BackupSchedule $schedule, ?DateTimeImmutable $occurrence = null): LifecycleOutcome
     {
         return match ($schedule->type) {
-            BackupScheduleType::Backup => $this->runBackup($schedule),
+            BackupScheduleType::Backup => $this->runBackup($schedule, $occurrence),
             BackupScheduleType::Retention => $this->runRetention($schedule),
             BackupScheduleType::Drill => $this->runDrill($schedule),
             BackupScheduleType::PgBackRestFull,
@@ -43,12 +46,23 @@ final class BackupLifecycleRunner implements BackupLifecycleRunnerInterface
             BackupScheduleType::PgBackRestDrill => ($this->pgBackRest ?? throw new \RuntimeException(
                 'a pgBackRest schedule is due but pgBackRest is not wired: it needs ->pgBackRest(...) in config/backup.php '
                 . 'and the Docker API proxy (VORTOS_BACKUP_DRILL_DOCKER_HOST) on this node.',
-            ))->execute($schedule),
+            ))->execute($schedule, $occurrence),
         };
     }
 
-    private function runBackup(BackupSchedule $schedule): LifecycleOutcome
+    private function runBackup(BackupSchedule $schedule, ?DateTimeImmutable $occurrence): LifecycleOutcome
     {
+        if ($occurrence !== null && $this->catalog !== null) {
+            $landed = $this->catalog->latestOfKind($schedule->engine, $schedule->environment, [$schedule->kind]);
+            if ($landed !== null && $landed->createdAt >= $occurrence) {
+                return LifecycleOutcome::completed(sprintf(
+                    'backup %s already stored for the %s occurrence; not taken again',
+                    $landed->id->value(),
+                    $occurrence->format('Y-m-d H:i'),
+                ));
+            }
+        }
+
         $artifact = $this->backupRunner->run(new BackupRequest(
             engine: $schedule->engine,
             kind: $schedule->kind,

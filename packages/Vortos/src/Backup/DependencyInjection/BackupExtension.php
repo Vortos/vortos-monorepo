@@ -914,6 +914,7 @@ final class BackupExtension extends Extension
             ->setArgument('$storeKey', $storeKey)
             ->setArgument('$drillRunner', new Reference(DrillRunner::class, ContainerInterface::NULL_ON_INVALID_REFERENCE))
             ->setArgument('$pgBackRest', new Reference(\Vortos\Backup\PgBackRest\PgBackRestLifecycle::class, ContainerInterface::NULL_ON_INVALID_REFERENCE))
+            ->setArgument('$catalog', new Reference(BackupCatalogReadModelInterface::class))
             ->setPublic(false);
         $container->setAlias(\Vortos\Backup\Runtime\BackupLifecycleRunnerInterface::class, \Vortos\Backup\Runtime\BackupLifecycleRunner::class)->setPublic(false);
 
@@ -941,7 +942,21 @@ final class BackupExtension extends Extension
             ->setArgument('$events', new Reference(BackupEventSinkInterface::class))
             ->setArgument('$evaluator', new Reference(\Vortos\Backup\Runtime\CronDueEvaluator::class))
             ->setArgument('$checkpointerWaker', new Reference(\Vortos\Backup\Pitr\CheckpointerWaker::class))
+            ->setArgument('$failures', new Reference(\Vortos\Backup\Runtime\BackupRunFailureLogInterface::class))
             ->setPublic(false);
+
+        // Each failed attempt's reason, kept past the log window (default 90 days; pruned as rows are added).
+        $failureRetentionDays = (int) ($_ENV['VORTOS_BACKUP_FAILURE_RETENTION_DAYS'] ?? 90);
+        $container->register(\Vortos\Backup\Runtime\DbalBackupRunFailureLog::class, \Vortos\Backup\Runtime\DbalBackupRunFailureLog::class)
+            ->setArgument('$connection', new Reference(Connection::class))
+            ->setArgument('$table', $prefix . 'backup_run_failure')
+            ->setArgument('$clock', new Reference(SystemClock::class))
+            ->setArgument('$retentionDays', $failureRetentionDays > 0 ? $failureRetentionDays : 90)
+            ->setPublic(false);
+        $container->setAlias(\Vortos\Backup\Runtime\BackupRunFailureLogInterface::class, \Vortos\Backup\Runtime\DbalBackupRunFailureLog::class)->setPublic(false);
+        $container->register(\Vortos\Backup\Console\BackupFailuresCommand::class, \Vortos\Backup\Console\BackupFailuresCommand::class)
+            ->setArgument('$failures', new Reference(\Vortos\Backup\Runtime\BackupRunFailureLogInterface::class))
+            ->addTag('console.command')->setPublic(false);
 
         $container->register(\Vortos\Backup\Console\BackupWorkerCommand::class, \Vortos\Backup\Console\BackupWorkerCommand::class)
             ->setArgument('$worker', new Reference(\Vortos\Backup\Runtime\BackupWorker::class))

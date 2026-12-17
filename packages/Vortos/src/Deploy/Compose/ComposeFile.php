@@ -111,6 +111,9 @@ final readonly class ComposeFile
             // takes only env_file (its real runtime config), never the HTTP-serving overrides.
             $appService['environment'] = $this->spec->environment;
         }
+        if ($this->spec->workerEnvironment !== []) {
+            $workerService['environment'] = $this->spec->workerEnvironment;
+        }
 
         // G8: file-shaped secrets are materialised to a tmpfs host path by the deploy one-shot and
         // bind-mounted read-only into both the app and worker color at their declared container path.

@@ -87,6 +87,12 @@ serve 1000 concurrent users" is misreading it.
 
 ## Constraints and accepted trade-offs
 
+**Update 2026-12-17: the hub runs as its own service** (Sqoura `docker/mercure`), outside blue/green. App
+and worker colors publish to it by name (`RuntimeServiceSpec::$workerEnvironment` carries the address to the
+workers, which deliver in-app notifications and had no hub at their 127.0.0.1), the edge routes the hub path
+to it, and `realtime.hub_config_agrees` refuses an app Caddyfile that still runs a hub of its own. T1 still
+holds (one hub instance); T2 no longer applies: a color switch does not touch the hub.
+
 **T1 — `local` transport is single-instance.** Mercure's `local` transport keeps
 published messages in memory, so a publish reaches only subscribers connected to
 that hub instance. Correct today because exactly one app color serves traffic and

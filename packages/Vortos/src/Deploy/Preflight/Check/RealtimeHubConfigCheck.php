@@ -49,6 +49,7 @@ final class RealtimeHubConfigCheck implements PreflightCheckInterface
     private const SECRET_VAR = 'VORTOS_MERCURE_JWT_SECRET';
     private const CORS_VAR = 'VORTOS_MERCURE_CORS_ORIGINS';
     private const PUBLIC_URL_VAR = 'VORTOS_MERCURE_PUBLIC_URL';
+    private const INTERNAL_URL_VAR = 'VORTOS_MERCURE_INTERNAL_URL';
 
     /** @var \Closure(string): ?string */
     private \Closure $readFile;
@@ -96,6 +97,23 @@ final class RealtimeHubConfigCheck implements PreflightCheckInterface
     public function check(PreflightContext $context): PreflightFinding
     {
         $caddyfilePath = $this->caddyfilePathFrom($context->definition->runtimeService->command);
+        $internalUrl = trim((string) ($context->definition->runtimeService->environment[self::INTERNAL_URL_VAR] ?? ($this->env)(self::INTERNAL_URL_VAR)));
+        $hubHost = strtolower((string) parse_url($internalUrl, PHP_URL_HOST));
+
+        if ($hubHost !== '' && !in_array(trim($hubHost, '[]'), ['127.0.0.1', 'localhost', '::1'], true)) {
+            $workerUrl = trim((string) ($context->definition->runtimeService->workerEnvironment[self::INTERNAL_URL_VAR] ?? ($this->env)(self::INTERNAL_URL_VAR)));
+            if ($workerUrl !== $internalUrl) {
+                return PreflightFinding::fail(
+                    $this->id(),
+                    $this->category(),
+                    sprintf('the app publishes to %s but the workers to %s', $internalUrl, $workerUrl === '' ? '(nothing)' : $workerUrl),
+                    'Whatever the workers deliver (in-app notifications) would never reach a browser live.',
+                    sprintf('Give the workers the same %s (config/deploy.php ->workerEnvironment).', self::INTERNAL_URL_VAR),
+                );
+            }
+
+            return $this->standaloneHub($hubHost, $caddyfilePath === null ? null : ($this->readFile)($caddyfilePath), $caddyfilePath);
+        }
 
         if ($caddyfilePath === null) {
             return PreflightFinding::skip(
@@ -197,6 +215,55 @@ final class RealtimeHubConfigCheck implements PreflightCheckInterface
             $this->id(),
             $this->category(),
             'Mercure hub is baked into the Caddyfile and fully configured in the environment',
+        );
+    }
+
+    /**
+     * The hub runs as its own service (the internal URL names another host), so every color and worker
+     * publishes to the one hub every browser subscribes to, across blue/green. Then the app's Caddyfile must
+     * NOT run a hub too: a browser routed to it would wait on a hub nothing publishes to. And the app still
+     * needs the secret (it signs), the allowed origins (the hub's, from the same env) and the public URL.
+     */
+    private function standaloneHub(string $hubHost, ?string $caddyfile, ?string $caddyfilePath): PreflightFinding
+    {
+        if ($caddyfile !== null && preg_match(self::HUB_DIRECTIVE_PATTERN, $caddyfile) === 1) {
+            return PreflightFinding::fail(
+                $this->id(),
+                $this->category(),
+                sprintf('the app publishes to the hub at %s, but its own Caddyfile runs a second hub', $hubHost),
+                sprintf(
+                    'a browser that subscribes on %s waits on a hub nothing publishes to: live updates silently stop for it.',
+                    (string) $caddyfilePath,
+                ),
+                'Remove the mercure block from the app Caddyfile; the standalone hub serves every subscriber.',
+            );
+        }
+
+        $missing = [];
+        foreach ([self::SECRET_VAR, self::CORS_VAR, self::PUBLIC_URL_VAR] as $name) {
+            if (($this->env)($name) === '') {
+                $missing[] = $name;
+            }
+        }
+
+        if ($missing !== []) {
+            return PreflightFinding::fail(
+                $this->id(),
+                $this->category(),
+                sprintf('the app publishes to the hub at %s, but the hub is configured incompletely', $hubHost),
+                sprintf(
+                    'missing: %s. Without the secret the app falls back to in-process streaming and never reaches the '
+                    . 'hub; without a public URL or an allowed origin, browsers never subscribe to it.',
+                    implode(', ', $missing),
+                ),
+                sprintf('Set %s in the delivered env file.', implode(' and ', $missing)),
+            );
+        }
+
+        return PreflightFinding::pass(
+            $this->id(),
+            $this->category(),
+            sprintf('the Mercure hub runs as its own service (%s), fully configured; the app runs none of its own', $hubHost),
         );
     }
 

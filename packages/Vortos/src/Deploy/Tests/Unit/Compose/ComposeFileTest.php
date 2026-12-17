@@ -290,6 +290,20 @@ final class ComposeFileTest extends TestCase
         $this->assertArrayNotHasKey('environment', $array['services']['worker-blue']);
     }
 
+    /** A deployment fact both colors' services need (a shared hub's address) reaches the worker, and only what was declared. */
+    public function test_worker_environment_applied_to_worker_service_only(): void
+    {
+        $spec = new RuntimeServiceSpec(
+            command: ['frankenphp', 'run'],
+            environment: ['SERVER_NAME' => ':8080', 'HUB' => 'http://hub:8080'],
+            workerEnvironment: ['HUB' => 'http://hub:8080'],
+        );
+        $array = (new ComposeFile('vortos-app-blue', ActiveColor::Blue, self::digestPinnedImage(), $spec))->toArray();
+
+        self::assertSame(['HUB' => 'http://hub:8080'], $array['services']['worker-blue']['environment']);
+        self::assertSame(':8080', $array['services']['app-blue']['environment']['SERVER_NAME']);
+    }
+
     public function test_no_env_file_when_spec_has_none(): void
     {
         $spec = new RuntimeServiceSpec(

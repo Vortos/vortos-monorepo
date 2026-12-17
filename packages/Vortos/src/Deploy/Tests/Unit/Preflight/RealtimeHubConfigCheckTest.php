@@ -155,7 +155,11 @@ final class RealtimeHubConfigCheckTest extends TestCase
         self::assertStringContainsString('in-process', $finding->summary);
     }
 
-    private function context(): PreflightContext
+    /**
+     * @param array<string, string> $appEnvironment
+     * @param array<string, string> $workerEnvironment
+     */
+    private function context(array $appEnvironment = ['SERVER_NAME' => ':8080'], array $workerEnvironment = []): PreflightContext
     {
         $definition = new DeploymentDefinition(
             host: 'ssh-compose',
@@ -171,6 +175,8 @@ final class RealtimeHubConfigCheckTest extends TestCase
             definitionHash: 'test-hash',
             runtimeService: new RuntimeServiceSpec(
                 command: ['frankenphp', 'run', '--config', self::CADDYFILE_PATH, '--adapter', 'caddyfile'],
+                environment: $appEnvironment,
+                workerEnvironment: $workerEnvironment,
             ),
         );
 
@@ -192,5 +198,69 @@ final class RealtimeHubConfigCheckTest extends TestCase
         );
 
         return new PreflightContext($definition, $manifest, $state, new EnvironmentName('production'));
+    }
+
+    /** @param array<string, string> $env */
+    private function standaloneFinding(?string $caddyfile, array $env): \Vortos\Deploy\Preflight\PreflightFinding
+    {
+        return self::check($caddyfile, $env + [
+            'VORTOS_MERCURE_INTERNAL_URL' => 'http://mercure:8080/.well-known/mercure',
+        ])->check($this->context());
+    }
+
+    /** One hub for every publisher and subscriber: the app's own Caddyfile runs none. */
+    public function test_a_standalone_hub_passes_when_the_app_runs_no_hub_of_its_own(): void
+    {
+        $finding = $this->standaloneFinding(self::WITHOUT_HUB, [
+            'VORTOS_MERCURE_JWT_SECRET' => self::SECRET,
+            'VORTOS_MERCURE_CORS_ORIGINS' => 'https://app.example.com',
+            'VORTOS_MERCURE_PUBLIC_URL' => 'https://api.example.com/.well-known/mercure',
+        ]);
+
+        self::assertSame(PreflightStatus::Pass, $finding->status, $finding->summary);
+        self::assertStringContainsString('mercure', $finding->summary);
+    }
+
+    /** A browser that reached the app's own hub would wait on one nothing publishes to. */
+    public function test_a_standalone_hub_fails_when_the_app_runs_a_second_one(): void
+    {
+        $finding = $this->standaloneFinding(self::WITH_HUB, [
+            'VORTOS_MERCURE_JWT_SECRET' => self::SECRET,
+            'VORTOS_MERCURE_CORS_ORIGINS' => 'https://app.example.com',
+            'VORTOS_MERCURE_PUBLIC_URL' => 'https://api.example.com/.well-known/mercure',
+        ]);
+
+        self::assertSame(PreflightStatus::Fail, $finding->status);
+        self::assertStringContainsString('second hub', $finding->summary);
+    }
+
+    public function test_a_standalone_hub_without_the_secret_fails(): void
+    {
+        $finding = $this->standaloneFinding(self::WITHOUT_HUB, [
+            'VORTOS_MERCURE_CORS_ORIGINS' => 'https://app.example.com',
+            'VORTOS_MERCURE_PUBLIC_URL' => 'https://api.example.com/.well-known/mercure',
+        ]);
+
+        self::assertSame(PreflightStatus::Fail, $finding->status);
+        self::assertStringContainsString('VORTOS_MERCURE_JWT_SECRET', $finding->detail);
+    }
+
+    /** The workers deliver in-app notifications: publishing anywhere but the one hub loses them. */
+    public function test_a_standalone_hub_fails_when_the_workers_publish_elsewhere(): void
+    {
+        $hub = 'http://mercure:8080/.well-known/mercure';
+        $env = [
+            'VORTOS_MERCURE_JWT_SECRET' => self::SECRET,
+            'VORTOS_MERCURE_CORS_ORIGINS' => 'https://app.example.com',
+            'VORTOS_MERCURE_PUBLIC_URL' => 'https://api.example.com/.well-known/mercure',
+            'VORTOS_MERCURE_INTERNAL_URL' => 'http://127.0.0.1:8080/.well-known/mercure',
+        ];
+
+        $split = self::check(self::WITHOUT_HUB, $env)->check($this->context(['VORTOS_MERCURE_INTERNAL_URL' => $hub]));
+        self::assertSame(PreflightStatus::Fail, $split->status);
+        self::assertStringContainsString('but the workers to http://127.0.0.1:8080', $split->summary);
+
+        $same = self::check(self::WITHOUT_HUB, $env)->check($this->context(['VORTOS_MERCURE_INTERNAL_URL' => $hub], ['VORTOS_MERCURE_INTERNAL_URL' => $hub]));
+        self::assertSame(PreflightStatus::Pass, $same->status, $same->summary);
     }
 }

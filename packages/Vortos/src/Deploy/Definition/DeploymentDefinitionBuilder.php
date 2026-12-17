@@ -52,6 +52,8 @@ final class DeploymentDefinitionBuilder
     private array $envFiles = [RuntimeServiceSpec::DEFAULT_ENV_FILE];
     /** @var array<string, string> */
     private array $appEnvironment = ['SERVER_NAME' => ':8080'];
+    /** @var array<string, string> */
+    private array $workerEnvironment = [];
     /** @var list<FileSecret> */
     private array $fileSecrets = [];
     private ?WorkerHealthcheck $workerHealthcheck = null;
@@ -324,6 +326,20 @@ final class DeploymentDefinitionBuilder
     }
 
     /**
+     * Extra worker-service environment: deployment facts the worker needs as well as the app, such as the
+     * address of a service both colors share. Overrides the env files, like appEnvironment. Never secrets.
+     *
+     * @param array<string, string> $environment
+     */
+    public function workerEnvironment(array $environment): self
+    {
+        $clone = clone $this;
+        $clone->workerEnvironment = $environment;
+
+        return $clone;
+    }
+
+    /**
      * Declare a file-shaped secret (G8): decrypted from the age store to a tmpfs host path by the
      * deploy one-shot and bind-mounted read-only into the color at $containerPath. Prefer env-content
      * secrets; use this only for genuinely file-shaped cases.
@@ -426,6 +442,7 @@ final class DeploymentDefinitionBuilder
             envFiles: $this->envFiles,
             workerCommand: $this->workerCommand,
             environment: $this->appEnvironment,
+            workerEnvironment: $this->workerEnvironment,
             fileSecrets: $this->fileSecrets,
             workerHealthcheck: $this->workerHealthcheck,
             appHealthcheck: $this->appHealthcheck,

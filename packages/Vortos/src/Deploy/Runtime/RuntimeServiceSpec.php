@@ -35,6 +35,9 @@ final readonly class RuntimeServiceSpec
      * @param list<string>          $workerCommand the worker argv (supervisord/consume)
      * @param list<string>          $envFiles      absolute paths to env files mounted into the color
      * @param array<string, string> $environment   extra app-service environment (e.g. SERVER_NAME)
+     * @param array<string, string> $workerEnvironment extra worker-service environment: deployment facts the
+     *                    worker needs too, such as the address of a service the colors share. Like the app's, it
+     *                    overrides the env files. Never secrets: those travel sealed, in the env files.
      * @param list<string>          $networks      docker networks the color attaches to (external)
      * @param list<FileSecret>      $fileSecrets   file-shaped secrets (G8) tmpfs-mounted RO into the color
      * @param ?WorkerHealthcheck    $workerHealthcheck override for the worker service healthcheck (GAP-G);
@@ -74,6 +77,7 @@ final readonly class RuntimeServiceSpec
         public array $siblingSupervisorConfigs = [],
         public ?ContainerHardening $hardening = null,
         public ?EdgeNetworkTopology $edgeTopology = null,
+        public array $workerEnvironment = [],
     ) {
         $this->assertStringList('command', $command, allowEmpty: false);
         $this->assertStringList('workerCommand', $workerCommand, allowEmpty: false);
@@ -116,7 +120,7 @@ final readonly class RuntimeServiceSpec
             }
         }
 
-        foreach (array_keys($environment) as $key) {
+        foreach (array_keys($environment + $workerEnvironment) as $key) {
             // Specs are built from config/deploy.php, an untyped PHP array. Array key and element
             // types are documented in the constructor docblock, never enforced by PHP itself.
             // @phpstan-ignore function.alreadyNarrowedType
@@ -209,6 +213,7 @@ final readonly class RuntimeServiceSpec
             'env_files' => $this->envFiles,
             'worker_command' => $this->workerCommand,
             'environment' => $this->environment,
+            'worker_environment' => $this->workerEnvironment,
             'networks' => $this->networks,
             'file_secrets' => array_map(static fn (FileSecret $s): array => $s->toArray(), $this->fileSecrets),
             'worker_healthcheck' => $this->resolvedWorkerHealthcheck()->toArray(),

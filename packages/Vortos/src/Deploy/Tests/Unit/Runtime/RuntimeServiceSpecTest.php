@@ -55,6 +55,7 @@ final class RuntimeServiceSpecTest extends TestCase
             envFiles: ['/opt/vortos/.env.prod'],
             workerCommand: ['php', 'bin/console', 'messenger:consume'],
             environment: ['SERVER_NAME' => ':9000'],
+            workerEnvironment: ['HUB_URL' => 'http://hub:8080'],
         );
 
         $this->assertSame([
@@ -63,6 +64,7 @@ final class RuntimeServiceSpecTest extends TestCase
             'env_files' => ['/opt/vortos/.env.prod'],
             'worker_command' => ['php', 'bin/console', 'messenger:consume'],
             'environment' => ['SERVER_NAME' => ':9000'],
+            'worker_environment' => ['HUB_URL' => 'http://hub:8080'],
             'networks' => ['vortos-net'],
             'file_secrets' => [],
             // GAP-G: custom (non-supervisord) worker command ⇒ healthcheck disabled (still overrides

@@ -109,6 +109,18 @@ final class DatabaseRoleConvergenceIntegrationTest extends TestCase
         self::assertSame(DatabaseRoleConformanceStatus::Violated, $before->status);
         self::assertContains('role_missing it_runtime', array_map(static fn (DatabaseRoleViolation $v): string => $v->kind->value . ' ' . $v->role, $before->violations));
 
+        // A release that ships the inspect declaration before the operator created the role: the owner tier still runs.
+        $sql = new DatabaseRoleConvergenceSql();
+        $boot = $this->bootstrap();
+        $boot->transactional(function (Connection $c) use ($sql): void {
+            foreach ($sql->ownerStatements($this->model, []) as $statement) {
+                if (str_contains($statement, 'it_inspect')) {
+                    $c->executeStatement($statement);
+                }
+            }
+        });
+        $boot->close();
+
         $this->converge();
         $this->converge(); // idempotent
 

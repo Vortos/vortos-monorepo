@@ -198,29 +198,49 @@ final class DatabaseRoleConvergenceSql
             $sql[] = sprintf('REVOKE ALL ON DATABASE %s FROM %s', $db, $backup);
             $sql[] = sprintf('GRANT CONNECT ON DATABASE %s TO %s', $db, $backup);
         }
-        if ($inspect !== null) {
-            $sql[] = sprintf('REVOKE ALL ON DATABASE %s FROM %s', $db, $inspect);
-            $sql[] = sprintf('GRANT CONNECT ON DATABASE %s TO %s', $db, $inspect);
-        }
 
         foreach ($model->schemas as $schemaName) {
             $schema = self::ident($schemaName);
             $grantees = $backup === null ? $runtime : $runtime . ', ' . $backup;
-            // The inspect role reads through pg_read_all_data, never a grant: one found on it is removed with the rest.
-            $revokees = $inspect === null ? $grantees : $grantees . ', ' . $inspect;
 
             array_push(
                 $sql,
-                sprintf('REVOKE ALL ON SCHEMA %s FROM PUBLIC, %s', $schema, $revokees),
+                sprintf('REVOKE ALL ON SCHEMA %s FROM PUBLIC, %s', $schema, $grantees),
                 sprintf('GRANT USAGE ON SCHEMA %s TO %s', $schema, $grantees),
-                sprintf('REVOKE ALL ON ALL TABLES IN SCHEMA %s FROM PUBLIC, %s', $schema, $revokees),
+                sprintf('REVOKE ALL ON ALL TABLES IN SCHEMA %s FROM PUBLIC, %s', $schema, $grantees),
                 sprintf('GRANT %s ON ALL TABLES IN SCHEMA %s TO %s', implode(', ', DatabaseRolePrivileges::TABLE_DML), $schema, $runtime),
-                sprintf('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %s FROM PUBLIC, %s', $schema, $revokees),
+                sprintf('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %s FROM PUBLIC, %s', $schema, $grantees),
                 sprintf('GRANT %s ON ALL SEQUENCES IN SCHEMA %s TO %s', implode(', ', DatabaseRolePrivileges::SEQUENCE_USE), $schema, $runtime),
-                sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE ALL ON TABLES FROM PUBLIC, %s', $owner, $schema, $revokees),
+                sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE ALL ON TABLES FROM PUBLIC, %s', $owner, $schema, $grantees),
                 sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s GRANT %s ON TABLES TO %s', $owner, $schema, implode(', ', DatabaseRolePrivileges::TABLE_DML), $runtime),
-                sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE ALL ON SEQUENCES FROM PUBLIC, %s', $owner, $schema, $revokees),
+                sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE ALL ON SEQUENCES FROM PUBLIC, %s', $owner, $schema, $grantees),
                 sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s GRANT %s ON SEQUENCES TO %s', $owner, $schema, implode(', ', DatabaseRolePrivileges::SEQUENCE_USE), $runtime),
+            );
+        }
+
+        if ($inspect !== null) {
+            // The inspect role reads through pg_read_all_data, never a grant: it gets CONNECT and any grant found on it is
+            // removed. Only once it exists — the operator's superuser tier creates it, and a release that ships the
+            // declaration before that must not fail here (the conformance probe reports the missing role meanwhile).
+            $statements = [
+                sprintf('REVOKE ALL ON DATABASE %s FROM %s', $db, $inspect),
+                sprintf('GRANT CONNECT ON DATABASE %s TO %s', $db, $inspect),
+            ];
+            foreach ($model->schemas as $schemaName) {
+                $schema = self::ident($schemaName);
+                array_push(
+                    $statements,
+                    sprintf('REVOKE ALL ON SCHEMA %s FROM %s', $schema, $inspect),
+                    sprintf('REVOKE ALL ON ALL TABLES IN SCHEMA %s FROM %s', $schema, $inspect),
+                    sprintf('REVOKE ALL ON ALL SEQUENCES IN SCHEMA %s FROM %s', $schema, $inspect),
+                    sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE ALL ON TABLES FROM %s', $owner, $schema, $inspect),
+                    sprintf('ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE ALL ON SEQUENCES FROM %s', $owner, $schema, $inspect),
+                );
+            }
+            $sql[] = sprintf(
+                "DO \$vortos\$ BEGIN IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = %s) THEN %s END IF; END \$vortos\$",
+                self::literal($model->inspect->value),
+                implode(' ', array_map(static fn (string $statement): string => 'EXECUTE ' . self::literal($statement) . ';', $statements)),
             );
         }
 

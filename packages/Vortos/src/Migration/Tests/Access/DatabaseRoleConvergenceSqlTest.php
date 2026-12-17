@@ -105,10 +105,15 @@ final class DatabaseRoleConvergenceSqlTest extends TestCase
         // Settings are governed only where the model declares them.
         self::assertNotContains('ALTER ROLE "app_runtime" RESET ALL', $statements);
 
+        // The deploy runs the owner tier on every release, possibly before the operator has created the role: its
+        // statements run only once the role exists, so they can never fail a release.
         $owner = (new DatabaseRoleConvergenceSql())->ownerStatements($model, ['vortos.backup_catalog']);
-        self::assertContains('GRANT CONNECT ON DATABASE "app" TO "app_inspect"', $owner);
-        self::assertContains('REVOKE ALL ON ALL TABLES IN SCHEMA "public" FROM PUBLIC, "app_runtime", "app_backup", "app_inspect"', $owner);
-        self::assertStringNotContainsString('TO "app_inspect"', implode("\n", array_filter($owner, static fn (string $s): bool => !str_starts_with($s, 'GRANT CONNECT'))));
+        $block = array_values(array_filter($owner, static fn (string $s): bool => str_contains($s, 'app_inspect')));
+        self::assertCount(1, $block);
+        self::assertStringStartsWith("DO \$vortos\$ BEGIN IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'app_inspect') THEN ", $block[0]);
+        self::assertStringContainsString("EXECUTE 'GRANT CONNECT ON DATABASE \"app\" TO \"app_inspect\"';", $block[0]);
+        self::assertStringContainsString("EXECUTE 'REVOKE ALL ON ALL TABLES IN SCHEMA \"vortos\" FROM \"app_inspect\"';", $block[0]);
+        self::assertSame(1, substr_count($block[0], ' TO '), 'CONNECT is the only grant');
 
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('never has a password');

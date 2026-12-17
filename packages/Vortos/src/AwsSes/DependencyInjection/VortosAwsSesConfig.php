@@ -53,7 +53,6 @@ final class VortosAwsSesConfig
     private AwsSesWebhookConfig $webhookConfig;
     private AwsSesSuppressionConfig $suppressionConfig;
     private AwsSesRateLimitConfig $rateLimitConfig;
-    private AwsSesAuditLogConfig $auditLogConfig;
     private AwsSesCircuitBreakerConfig $circuitBreakerConfig;
     private AwsSesObservabilityConfig $observabilityConfig;
 
@@ -72,7 +71,6 @@ final class VortosAwsSesConfig
         $this->webhookConfig        = new AwsSesWebhookConfig();
         $this->suppressionConfig    = new AwsSesSuppressionConfig();
         $this->rateLimitConfig      = new AwsSesRateLimitConfig();
-        $this->auditLogConfig       = new AwsSesAuditLogConfig();
         $this->circuitBreakerConfig = new AwsSesCircuitBreakerConfig();
         $this->observabilityConfig  = new AwsSesObservabilityConfig();
 
@@ -176,11 +174,6 @@ final class VortosAwsSesConfig
         return $this->rateLimitConfig;
     }
 
-    public function auditLog(): AwsSesAuditLogConfig
-    {
-        return $this->auditLogConfig;
-    }
-
     public function circuitBreaker(): AwsSesCircuitBreakerConfig
     {
         return $this->circuitBreakerConfig;
@@ -208,7 +201,6 @@ final class VortosAwsSesConfig
             'webhooks'             => $this->webhookConfig->toArray(),
             'suppression'          => $this->suppressionConfig->toArray(),
             'rate_limit'           => $this->rateLimitConfig->toArray(),
-            'audit_log'            => $this->auditLogConfig->toArray(),
             'circuit_breaker'      => $this->circuitBreakerConfig->toArray(),
             'observability'        => $this->observabilityConfig->toArray(),
         ];

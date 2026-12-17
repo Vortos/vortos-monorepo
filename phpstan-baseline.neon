@@ -421,12 +421,6 @@ parameters:
 			path: packages/Vortos/src/AwsSes/Command/SesSuppressionListCommand.php
 
 		-
-			message: '#^Method Vortos\\AwsSes\\DependencyInjection\\AwsSesAuditLogConfig\:\:toArray\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: packages/Vortos/src/AwsSes/DependencyInjection/AwsSesAuditLogConfig.php
-
-		-
 			message: '#^Method Vortos\\AwsSes\\DependencyInjection\\AwsSesCircuitBreakerConfig\:\:toArray\(\) return type has no value type specified in iterable type array\.$#'
 			identifier: missingType.iterableValue
 			count: 1

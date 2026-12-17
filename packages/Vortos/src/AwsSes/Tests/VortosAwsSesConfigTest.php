@@ -27,7 +27,6 @@ final class VortosAwsSesConfigTest extends TestCase
         $this->assertArrayHasKey('webhooks', $array);
         $this->assertArrayHasKey('suppression', $array);
         $this->assertArrayHasKey('rate_limit', $array);
-        $this->assertArrayHasKey('audit_log', $array);
         $this->assertArrayHasKey('circuit_breaker', $array);
         $this->assertArrayHasKey('observability', $array);
     }
@@ -62,9 +61,6 @@ final class VortosAwsSesConfigTest extends TestCase
 
         $rateLimit = $config->rateLimit();
         $this->assertSame($rateLimit, $config->rateLimit());
-
-        $auditLog = $config->auditLog();
-        $this->assertSame($auditLog, $config->auditLog());
 
         $circuitBreaker = $config->circuitBreaker();
         $this->assertSame($circuitBreaker, $config->circuitBreaker());

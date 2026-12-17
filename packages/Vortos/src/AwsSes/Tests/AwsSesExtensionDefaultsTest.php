@@ -152,14 +152,18 @@ final class AwsSesExtensionDefaultsTest extends TestCase
         $this->assertSame(5000, $this->container->getParameter('vortos_aws_ses.rate_limit.wait_timeout_ms'));
     }
 
-    public function test_audit_log_enabled_defaults_to_true(): void
+    /**
+     * The send log is gone: it copied what the outbox row already holds (recipients, subject, SES message
+     * id, sent time), and in production it never stored a row (every insert lacked its id). Nothing
+     * writes it, so nothing can keep personal data there past the outbox's own retention.
+     */
+    public function test_no_middleware_writes_a_separate_send_log(): void
     {
-        $this->assertTrue($this->container->getParameter('vortos_aws_ses.audit_log.enabled'));
-    }
-
-    public function test_audit_log_table_name_defaults(): void
-    {
-        $this->assertSame('vortos_aws_ses_audit_log', $this->container->getParameter('vortos_aws_ses.audit_log.table_name'));
+        $this->assertFalse($this->container->hasParameter('vortos_aws_ses.audit_log.enabled'));
+        $this->assertFalse($this->container->hasDefinition('Vortos\\AwsSes\\Middleware\\AuditLogMiddleware'));
+        foreach (array_keys($this->container->findTaggedServiceIds('vortos_aws_ses.email_middleware')) as $id) {
+            $this->assertStringNotContainsStringIgnoringCase('audit', $id);
+        }
     }
 
     public function test_circuit_breaker_failure_threshold_defaults_to_5(): void

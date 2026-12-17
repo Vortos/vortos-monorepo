@@ -185,21 +185,6 @@ final class AwsSesExtensionConfigOverrideTest extends TestCase
         $this->assertSame(120, $resolved['circuit_breaker']['reset_timeout_seconds']);
     }
 
-    public function test_audit_log_disabled(): void
-    {
-        $config = new VortosAwsSesConfig();
-        $config->auditLog()->enabled(false);
-
-        $this->assertFalse($this->resolve($config)['audit_log']['enabled']);
-    }
-
-    public function test_audit_log_custom_table_name(): void
-    {
-        $config = new VortosAwsSesConfig();
-        $config->auditLog()->tableName('my_email_audit');
-
-        $this->assertSame('my_email_audit', $this->resolve($config)['audit_log']['table_name']);
-    }
 
     public function test_observability_can_be_opted_out_by_typed_section(): void
     {

@@ -22,7 +22,6 @@ use Vortos\AwsSes\Command\SesQuotaCommand;
 use Vortos\AwsSes\Command\SesSendTestCommand;
 use Vortos\AwsSes\Command\SesSuppressionListCommand;
 use Vortos\AwsSes\Failover\CircuitBreaker;
-use Vortos\AwsSes\Middleware\AuditLogMiddleware;
 use Vortos\AwsSes\Failover\MultiRegionMailer;
 use Vortos\AwsSes\Webhook\SignatureVerifierInterface;
 use Vortos\AwsSes\Webhook\SnsSignatureVerifier;
@@ -111,7 +110,6 @@ final class AwsSesExtension extends Extension
             : 'vortos_';
         $resolved['outbox']['table_name']      = $prefix . $resolved['outbox']['table_name'];
         $resolved['suppression']['table_name'] = $prefix . $resolved['suppression']['table_name'];
-        $resolved['audit_log']['table_name']   = $prefix . $resolved['audit_log']['table_name'];
 
         $this->setParameters($container, $resolved);
         $this->registerDrivers($container, $resolved);
@@ -478,18 +476,6 @@ final class AwsSesExtension extends Extension
 
     private function registerObservability(ContainerBuilder $container, array $c): void
     {
-        if ($c['audit_log']['enabled']) {
-            $container->register(AuditLogMiddleware::class, AuditLogMiddleware::class)
-                ->setArguments([
-                    new Reference(\Doctrine\DBAL\Connection::class),
-                    new Reference(LoggerInterface::class),
-                    $c['audit_log']['table_name'],
-                ])
-                ->addTag('vortos_aws_ses.email_middleware', ['priority' => 500])
-                ->setShared(true)
-                ->setPublic(false);
-        }
-
         if ($c['driver'] === 'ses') {
             $container->register(SesQuotaCommand::class, SesQuotaCommand::class)
                 ->setArgument('$client', new Reference(SesV2Client::class))
@@ -618,9 +604,6 @@ final class AwsSesExtension extends Extension
         $container->setParameter('vortos_aws_ses.rate_limit.max_send_rate',   $c['rate_limit']['max_send_rate']);
         $container->setParameter('vortos_aws_ses.rate_limit.burst',           $c['rate_limit']['burst']);
         $container->setParameter('vortos_aws_ses.rate_limit.wait_timeout_ms', $c['rate_limit']['wait_timeout_ms']);
-
-        $container->setParameter('vortos_aws_ses.audit_log.enabled',    $c['audit_log']['enabled']);
-        $container->setParameter('vortos_aws_ses.audit_log.table_name', $c['audit_log']['table_name']);
 
         $container->setParameter('vortos_aws_ses.circuit_breaker.failure_threshold',     $c['circuit_breaker']['failure_threshold']);
         $container->setParameter('vortos_aws_ses.circuit_breaker.reset_timeout_seconds', $c['circuit_breaker']['reset_timeout_seconds']);

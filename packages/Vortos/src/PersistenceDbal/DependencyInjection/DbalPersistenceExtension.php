@@ -10,6 +10,7 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Reference;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use Vortos\Persistence\Transaction\UnitOfWorkInterface;
 use Vortos\PersistenceDbal\Connection\ConnectionFactory;
 use Vortos\PersistenceDbal\Connection\ResilientConnection;
@@ -94,11 +95,32 @@ final class DbalPersistenceExtension extends Extension
             ->setShared(true)
             ->setPublic(false);
 
+        // Records every place a tenant table is used with no tenant scope decided (off unless
+        // VORTOS_TENANCY_AUDIT_UNSCOPED): the list that making row-level security fail closed needs.
+        // TenantContext belongs to vortos-tenant; without it nothing is recorded.
+        $container->setParameter('vortos.tenancy.audit_unscoped_default', false);
+        $container->register(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessRecorder::class, \Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessRecorder::class)
+            ->setArgument('$tenantContext', new Reference(\Vortos\Tenant\TenantContext::class, ContainerInterface::NULL_ON_INVALID_REFERENCE))
+            ->setArgument('$logger', new Reference(LoggerInterface::class))
+            ->setArgument('$enabled', '%env(bool:default:vortos.tenancy.audit_unscoped_default:VORTOS_TENANCY_AUDIT_UNSCOPED)%')
+            ->setShared(true)
+            ->setPublic(false);
+        $container->register(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessMiddleware::class, \Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessMiddleware::class)
+            ->setArgument('$recorder', new Reference(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessRecorder::class))
+            ->setShared(true)
+            ->setPublic(false);
+        $container->register(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedAccessEntryListener::class, \Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedAccessEntryListener::class)
+            ->setArgument('$recorder', new Reference(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessRecorder::class))
+            ->addTag('kernel.event_subscriber')
+            ->setShared(true)
+            ->setPublic(false);
+
         // DBAL Configuration with tracing and logging middleware attached
         $container->register(Configuration::class, Configuration::class)
             ->addMethodCall('setMiddlewares', [[
                 new Reference(TracingDbalMiddleware::class),
                 new Reference(LoggingDbalMiddleware::class),
+                new Reference(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessMiddleware::class),
             ]])
             ->setShared(true)
             ->setPublic(false);

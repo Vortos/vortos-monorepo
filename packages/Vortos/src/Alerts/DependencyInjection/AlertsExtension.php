@@ -655,6 +655,18 @@ final class AlertsExtension extends Extension
             ->setPublic(true)
             ->addTag('console.command');
 
+        // Registered here, not in AlertsHealthIntegrationPass with the source it drives: console commands are
+        // collected by a pass that runs before that one, so a command registered there is never reachable
+        // (alpha-453 shipped it unreachable). The source is optional: without vortos-health the command says so.
+        if (class_exists(\Vortos\Health\Probe\HealthProbeRegistry::class)) {
+            $container->register(\Vortos\Alerts\Console\EvaluateProbesCommand::class, \Vortos\Alerts\Console\EvaluateProbesCommand::class)
+                ->setArgument('$source', new Reference(\Vortos\Alerts\Integration\Health\HealthProbeAlertSource::class, ContainerInterface::NULL_ON_INVALID_REFERENCE))
+                ->setArgument('$clock', new Reference(ClockInterface::class))
+                ->setArgument('$env', '%env(string:APP_ENV)%')
+                ->setPublic(true)
+                ->addTag('console.command');
+        }
+
         // The outbox retains failed deliveries for retry, which is worthless unless something drains
         // it — and nothing did, so a transient webhook failure meant a permanently lost alert. Ship
         // the drainer as a supervised worker program so the retry path exists by default rather than

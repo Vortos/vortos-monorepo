@@ -35,7 +35,7 @@ final class EvaluateProbesCommand extends Command
     private bool $shouldStop = false;
 
     public function __construct(
-        private readonly HealthProbeAlertSource $source,
+        private readonly ?HealthProbeAlertSource $source,
         private readonly ClockInterface $clock,
         private readonly string $env,
     ) {
@@ -51,8 +51,16 @@ final class EvaluateProbesCommand extends Command
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
+        $source = $this->source;
+        if ($source === null) {
+            // Exit non-zero so a supervised loop goes FATAL and the supervisor event listener reports it.
+            $output->writeln('<error>No health-probe alert source: vortos-health is not registered in this container.</error>');
+
+            return Command::FAILURE;
+        }
+
         if (!$input->getOption('loop')) {
-            $output->writeln(sprintf('Evaluated: %d alert event(s) dispatched.', count($this->source->tick($this->env, $this->clock->now()))));
+            $output->writeln(sprintf('Evaluated: %d alert event(s) dispatched.', count($source->tick($this->env, $this->clock->now()))));
 
             return Command::SUCCESS;
         }
@@ -63,7 +71,7 @@ final class EvaluateProbesCommand extends Command
 
         while (!$this->shouldStop) {
             try {
-                $this->source->tick($this->env, $this->clock->now());
+                $source->tick($this->env, $this->clock->now());
             } catch (Throwable $e) {
                 // One failed round must not end the loop: the next minute may well succeed, and a dead
                 // evaluator is exactly the silence this command exists to remove.

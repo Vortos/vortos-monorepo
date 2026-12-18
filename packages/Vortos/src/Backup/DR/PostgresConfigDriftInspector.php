@@ -21,6 +21,14 @@ final class PostgresConfigDriftInspector
         private readonly PostgresSettingsReaderInterface $reader,
         /** Absolute path of the configuration file baked into the image; null = not declared. */
         private readonly ?string $declaredConfigFile,
+        /**
+         * Role-wide settings (ALTER ROLE … SET) the declared database role model governs: role name => setting names.
+         * Those are the role model's, not a hand change, and database-role-conformance already holds each one to its
+         * exact value and refuses any extra, so reporting them here would page on the declaration itself.
+         *
+         * @var array<string, list<string>>
+         */
+        private readonly array $governedRoleSettings = [],
     ) {}
 
     public function inspect(): PostgresConfigDriftReport
@@ -72,6 +80,9 @@ final class PostgresConfigDriftInspector
         }
 
         foreach ($snapshot->catalogSettings as $setting) {
+            if ($this->governedByRoleModel($setting['name'], $setting['scope'])) {
+                continue;
+            }
             $drift[] = new PostgresConfigDrift(PostgresConfigDriftKind::CatalogSetting, $setting['name'], $setting['scope']);
         }
 
@@ -80,5 +91,17 @@ final class PostgresConfigDriftInspector
         }
 
         return PostgresConfigDriftReport::of($this->declaredConfigFile, $drift);
+    }
+
+    /** Only a role-wide row of a governed setting; the same setting per database, or on another role, is still drift. */
+    private function governedByRoleModel(string $name, string $scope): bool
+    {
+        foreach ($this->governedRoleSettings as $role => $settings) {
+            if ($scope === 'role ' . $role && \in_array($name, $settings, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -687,9 +687,17 @@ final class BackupExtension extends Extension
             ->setArgument('$connection', new Reference(Connection::class))
             ->setPublic(false);
 
-        $container->register(\Vortos\Backup\DR\PostgresConfigDriftInspectorFactory::class, \Vortos\Backup\DR\PostgresConfigDriftInspectorFactory::class)
+        $driftFactory = $container->register(\Vortos\Backup\DR\PostgresConfigDriftInspectorFactory::class, \Vortos\Backup\DR\PostgresConfigDriftInspectorFactory::class)
             ->setArgument('$loader', new Reference(\Vortos\Backup\Config\BackupConfigLoader::class))
             ->setPublic(false);
+
+        // Settings the database role model declares are that model's, checked by database-role-conformance.
+        if (class_exists(\Vortos\Persistence\Access\DeclaredDatabaseRoles::class) && class_exists(\Vortos\Migration\Access\DatabaseRoleKind::class)) {
+            $container->register(\Vortos\Backup\DR\GovernedRoleSettings::class, \Vortos\Backup\DR\GovernedRoleSettings::class)
+                ->setArgument('$declared', new Reference(\Vortos\Persistence\Access\DeclaredDatabaseRoles::class, ContainerInterface::NULL_ON_INVALID_REFERENCE))
+                ->setPublic(false);
+            $driftFactory->setArgument('$governedRoleSettings', new Reference(\Vortos\Backup\DR\GovernedRoleSettings::class));
+        }
 
         $container->register(\Vortos\Backup\DR\PostgresConfigDriftInspector::class, \Vortos\Backup\DR\PostgresConfigDriftInspector::class)
             ->setFactory([new Reference(\Vortos\Backup\DR\PostgresConfigDriftInspectorFactory::class), 'create'])

@@ -48,7 +48,22 @@ final class HealthProbeAlertSource implements AlertSourceInterface
         private readonly AlertDispatcherInterface $dispatcher,
         private readonly ?RemoteHealthProbeReader $remote = null,
         private readonly array $delegatedProbes = [],
+        /**
+         * The node this source evaluates for. A rule whose `node` label names another node is that node's to judge:
+         * its probe can only be answered there (pgBackRest's repository, the cluster's configuration file), and
+         * here it reads "not watched here", a Warn that can never fire. Rules without the label belong to
+         * {@see self::DEFAULT_NODE}, the application.
+         */
+        private readonly string $node = self::DEFAULT_NODE,
     ) {}
+
+    public const DEFAULT_NODE = 'app';
+
+    /** The node a rule is evaluated on: its `node` label, or the application. */
+    public static function nodeOf(\Vortos\Alerts\Rule\AlertRule $rule): string
+    {
+        return $rule->labels['node'] ?? self::DEFAULT_NODE;
+    }
 
     /** @return list<DispatchResult> */
     public function tick(string $env, DateTimeImmutable $now): array
@@ -61,7 +76,7 @@ final class HealthProbeAlertSource implements AlertSourceInterface
             }
 
             $probeName = $rule->labels['probe'] ?? null;
-            if ($probeName === null) {
+            if ($probeName === null || self::nodeOf($rule) !== $this->node) {
                 continue;
             }
 

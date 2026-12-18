@@ -784,6 +784,7 @@ return [
         ],
         'commands' => [
             'vortos:alerts:drain'          => 'Flush queued outbox deliveries.',
+            'vortos:alerts:evaluate-probes' => 'Judge the health-probe alert rules owned by this node (VORTOS_ALERTS_NODE); --loop on a node with no scheduler consumer.',
             'vortos:alerts:ack'            => 'Acknowledge an open alert. Args: <fingerprint>. Flags: --by',
             'vortos:alerts:silence'        => 'Silence a rule for planned maintenance — time-boxed, auto-expires. Flags: --rule, --duration, --reason',
             'vortos:alerts:rotation:show'  => 'Show who is currently on call.',

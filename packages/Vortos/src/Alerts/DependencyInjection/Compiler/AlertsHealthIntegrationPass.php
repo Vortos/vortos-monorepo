@@ -103,7 +103,17 @@ final class AlertsHealthIntegrationPass implements CompilerPassInterface
             if ($source === HealthProbeAlertSource::class) {
                 $definition
                     ->setArgument('$remote', new Reference(RemoteHealthProbeReader::class))
-                    ->setArgument('$delegatedProbes', $delegated);
+                    ->setArgument('$delegatedProbes', $delegated)
+                    // Which rules this process judges: those whose `node` label names it (unlabelled = app).
+                    ->setArgument('$node', '%env(string:default:vortos.alerts.default_node:VORTOS_ALERTS_NODE)%');
+                $container->setParameter('vortos.alerts.default_node', HealthProbeAlertSource::DEFAULT_NODE);
+
+                $container->register(\Vortos\Alerts\Console\EvaluateProbesCommand::class, \Vortos\Alerts\Console\EvaluateProbesCommand::class)
+                    ->setArgument('$source', new Reference(HealthProbeAlertSource::class))
+                    ->setArgument('$clock', new Reference(\Psr\Clock\ClockInterface::class))
+                    ->setArgument('$env', '%env(string:APP_ENV)%')
+                    ->addTag('console.command')
+                    ->setPublic(true);
             }
         }
 

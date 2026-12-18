@@ -22,7 +22,7 @@ final class PostgresConfigDriftInspectorTest extends TestCase
     private const FILE = '/etc/postgresql/postgresql.conf';
 
     /** @param list<array{name: string, source: string, sourcefile: string}> $settings */
-    private function inspector(array $settings, bool $alterSystem = false, string $configFile = self::FILE, array $errors = [], ?string $declared = self::FILE, bool $throws = false, bool $sourcesVisible = true, array $catalog = [], bool $clusterPrivileged = true): PostgresConfigDriftInspector
+    private function inspector(array $settings, bool $alterSystem = false, string $configFile = self::FILE, array $errors = [], ?string $declared = self::FILE, bool $throws = false, bool $sourcesVisible = true, array $catalog = [], bool $clusterPrivileged = true, array $governed = []): PostgresConfigDriftInspector
     {
         $reader = new class ($settings, $alterSystem, $configFile, $errors, $throws, $sourcesVisible, $catalog, $clusterPrivileged) implements PostgresSettingsReaderInterface {
             public function __construct(private array $s, private bool $a, private string $f, private array $e, private bool $t, private bool $v, private array $c, private bool $p) {}
@@ -37,7 +37,7 @@ final class PostgresConfigDriftInspectorTest extends TestCase
             }
         };
 
-        return new PostgresConfigDriftInspector($reader, $declared);
+        return new PostgresConfigDriftInspector($reader, $declared, $governed);
     }
 
     private static function fromFile(string $name, string $file = self::FILE): array
@@ -102,6 +102,40 @@ final class PostgresConfigDriftInspectorTest extends TestCase
             [['kind' => 'catalog_setting', 'setting' => 'statement_timeout', 'origin' => 'role sqoura'], ['kind' => 'catalog_setting', 'setting' => 'work_mem', 'origin' => 'database sqoura']],
             array_map(static fn ($d): array => $d->toArray(), $report->drift),
         );
+    }
+
+    /**
+     * The inspect role's read-only and timeout settings are the database role model's declaration, held to their
+     * values by database-role-conformance: not drift. The same name on another role or per database still is
+     * (pentest 2026-12-18: production reported "drifted" for the declaration itself, so the probe never meant anything).
+     */
+    public function test_role_settings_the_role_model_declares_are_not_drift_and_nothing_else_is_excused(): void
+    {
+        $report = $this->inspector([self::fromFile('wal_level')], catalog: [
+            ['name' => 'default_transaction_read_only', 'scope' => 'role sqoura_inspect'],
+            ['name' => 'statement_timeout', 'scope' => 'role sqoura_inspect'],
+            ['name' => 'statement_timeout', 'scope' => 'role sqoura_runtime'],
+            ['name' => 'statement_timeout', 'scope' => 'role sqoura_inspect in database sqoura'],
+            ['name' => 'work_mem', 'scope' => 'role sqoura_inspect'],
+        ], governed: ['sqoura_inspect' => ['default_transaction_read_only', 'statement_timeout']])->inspect();
+
+        self::assertSame(
+            [
+                ['kind' => 'catalog_setting', 'setting' => 'statement_timeout', 'origin' => 'role sqoura_runtime'],
+                ['kind' => 'catalog_setting', 'setting' => 'statement_timeout', 'origin' => 'role sqoura_inspect in database sqoura'],
+                ['kind' => 'catalog_setting', 'setting' => 'work_mem', 'origin' => 'role sqoura_inspect'],
+            ],
+            array_map(static fn ($d): array => $d->toArray(), $report->drift),
+        );
+    }
+
+    public function test_a_cluster_whose_only_role_settings_are_declared_is_clean(): void
+    {
+        $report = $this->inspector([self::fromFile('wal_level')], catalog: [
+            ['name' => 'lock_timeout', 'scope' => 'role sqoura_inspect'],
+        ], governed: ['sqoura_inspect' => ['lock_timeout']])->inspect();
+
+        self::assertSame(PostgresConfigDriftStatus::Clean, $report->status);
     }
 
     /**

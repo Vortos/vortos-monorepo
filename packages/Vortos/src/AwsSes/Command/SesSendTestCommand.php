@@ -11,7 +11,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
-use Vortos\AwsSes\Contract\MailerInterface;
+use Vortos\AwsSes\Contract\ImmediateMailerInterface;
 use Vortos\AwsSes\ValueObject\Email;
 
 /**
@@ -28,7 +28,7 @@ use Vortos\AwsSes\ValueObject\Email;
 final class SesSendTestCommand extends Command
 {
     public function __construct(
-        private readonly MailerInterface $mailer,
+        private readonly ImmediateMailerInterface $mailer,
         private readonly string $defaultFromAddress,
     ) {
         parent::__construct();

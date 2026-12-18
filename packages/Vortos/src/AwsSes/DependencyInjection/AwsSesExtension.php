@@ -484,9 +484,12 @@ final class AwsSesExtension extends Extension
                 ->setPublic(false);
         }
 
+        // Sends straight to the provider, through the middleware (block list included). The default
+        // MailerInterface is the transactional outbox when the outbox is on, which refuses to write
+        // outside a database transaction, so a test send from the console always failed.
         $container->register(SesSendTestCommand::class, SesSendTestCommand::class)
             ->setArguments([
-                new Reference(MailerInterface::class),
+                new Reference(ImmediateMailerInterface::class),
                 $c['default_from_address'],
             ])
             ->addTag('console.command')

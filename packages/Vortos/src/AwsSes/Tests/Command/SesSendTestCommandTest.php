@@ -8,7 +8,7 @@ use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Tester\CommandTester;
 use Vortos\AwsSes\Command\SesSendTestCommand;
-use Vortos\AwsSes\Contract\MailerInterface;
+use Vortos\AwsSes\Contract\ImmediateMailerInterface;
 use Vortos\AwsSes\ValueObject\Email;
 use Vortos\AwsSes\ValueObject\SentEmail;
 
@@ -19,17 +19,17 @@ final class SesSendTestCommandTest extends TestCase
         return new SentEmail($id, new DateTimeImmutable(), 1, 'ses', 'us-east-1');
     }
 
-    private function succeedingMailer(SentEmail $sent): MailerInterface
+    private function succeedingMailer(SentEmail $sent): ImmediateMailerInterface
     {
-        return new class($sent) implements MailerInterface {
+        return new class($sent) implements ImmediateMailerInterface {
             public function __construct(private readonly SentEmail $sent) {}
             public function send(Email $email): SentEmail { return $this->sent; }
         };
     }
 
-    private function failingMailer(): MailerInterface
+    private function failingMailer(): ImmediateMailerInterface
     {
-        return new class implements MailerInterface {
+        return new class implements ImmediateMailerInterface {
             public function send(Email $email): SentEmail { throw new \RuntimeException('SMTP error'); }
         };
     }
@@ -67,7 +67,7 @@ final class SesSendTestCommandTest extends TestCase
     public function test_from_option_overrides_default(): void
     {
         $captured = null;
-        $mailer   = new class($captured) implements MailerInterface {
+        $mailer   = new class($captured) implements ImmediateMailerInterface {
             public function __construct(public mixed &$captured) {}
             public function send(Email $email): SentEmail {
                 $this->captured = $email->getFrom()->address();

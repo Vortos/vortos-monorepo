@@ -13,6 +13,7 @@ use Psr\Log\LoggerInterface;
 use Vortos\Http\Exception\HttpExceptionInterface;
 use Vortos\Http\JsonResponse;
 use Vortos\Http\Request;
+use Symfony\Component\HttpFoundation\Exception\RequestExceptionInterface;
 use Symfony\Component\HttpFoundation\Response;
 
 class ErrorController implements ExceptionHandlerInterface
@@ -169,7 +170,7 @@ class ErrorController implements ExceptionHandlerInterface
 
         $status = $exception instanceof HttpExceptionInterface
             ? $exception->getStatusCode()
-            : $this->declaredStatus($exception);
+            : $this->declaredStatus($exception) ?? $this->malformedRequestStatus($exception);
 
         // Unknown status means an unplanned failure, and Critical is the right default for
         // one. A DECLARED 4xx is a rule the application meant to enforce, and logging that
@@ -194,7 +195,18 @@ class ErrorController implements ExceptionHandlerInterface
 
         // An HttpExceptionInterface already states its status, so it wins. Anything else
         // may still declare one via #[HttpStatus] — see declaredStatus().
-        return $this->declaredStatus($exception) ?? 500;
+        return $this->declaredStatus($exception) ?? $this->malformedRequestStatus($exception) ?? 500;
+    }
+
+    /**
+     * Symfony refusing what the client sent — `?page=abc` read with getInt(), a forged Host
+     * header, a JSON body that does not parse — is the client's mistake, as Symfony's own kernel
+     * treats it: 400, logged as an error rather than as an outage. Without this anyone could
+     * raise Critical log lines at will with a bad query string.
+     */
+    private function malformedRequestStatus(\Throwable $exception): ?int
+    {
+        return $exception instanceof RequestExceptionInterface ? 400 : null;
     }
 
     private function getMessage(\Throwable $exception, int $statusCode): string
@@ -202,7 +214,10 @@ class ErrorController implements ExceptionHandlerInterface
         if ($this->debug) {
             $message = $exception->getMessage();
         } else {
-            if ($exception instanceof PublicExceptionInterface || $statusCode < 500) {
+            if ($exception instanceof RequestExceptionInterface) {
+                // Symfony's wording names its own internals (filter flags, trusted hosts).
+                $message = 'This request has a value in a form that cannot be read.';
+            } elseif ($exception instanceof PublicExceptionInterface || $statusCode < 500) {
                 $message = $exception->getMessage();
             } else {
                 $message = 'Something went wrong, please try again later.';

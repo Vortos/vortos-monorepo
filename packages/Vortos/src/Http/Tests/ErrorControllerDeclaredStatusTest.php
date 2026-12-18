@@ -108,6 +108,18 @@ final class ErrorControllerDeclaredStatusTest extends TestCase
         );
     }
 
+    /** `?per_page=abc` read with getInt() answered 500 and logged Critical (sqoura pentest 2026-12-18). */
+    public function testAMalformedRequestIsAFourHundredLoggedAsAnError(): void
+    {
+        $logger   = new RecordingLogger();
+        $response = $this->handle(new \Symfony\Component\HttpFoundation\Exception\BadRequestException('Input value "per_page" is invalid and flag "FILTER_NULL_ON_FAILURE" was not set.'), $logger);
+        $body     = $this->body($response);
+
+        self::assertSame(400, $response->getStatusCode());
+        self::assertSame([Level::Error->value], $logger->levels);
+        self::assertStringNotContainsString('FILTER_NULL_ON_FAILURE', $body['message']);
+    }
+
     private function handle(\Throwable $e, ?RecordingLogger $logger = null): \Symfony\Component\HttpFoundation\Response
     {
         $controller = new ErrorController(debug: false, logger: $logger ?? new RecordingLogger());

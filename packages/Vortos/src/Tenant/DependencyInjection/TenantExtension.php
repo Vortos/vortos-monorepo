@@ -27,5 +27,30 @@ final class TenantExtension extends Extension
         $container->register(TenantContext::class, TenantContext::class)
             ->setShared(true)
             ->setPublic(true);
+
+        // What every tenant policy gives an undecided session; read by whatever installs one.
+        $container->setParameter('vortos.tenant.undecided', $this->loadConfig($container)['undecided']);
+    }
+
+    /** @return array{undecided: string} */
+    private function loadConfig(ContainerBuilder $container): array
+    {
+        $config = new VortosTenantConfig();
+
+        if ($container->hasParameter('kernel.project_dir')) {
+            $projectDir = (string) $container->getParameter('kernel.project_dir');
+            $env        = $container->hasParameter('kernel.env') ? (string) $container->getParameter('kernel.env') : 'prod';
+
+            foreach (["{$projectDir}/config/tenant.php", "{$projectDir}/config/{$env}/tenant.php"] as $file) {
+                if (is_file($file)) {
+                    $loaded = require $file;
+                    if ($loaded instanceof \Closure) {
+                        $loaded($config);
+                    }
+                }
+            }
+        }
+
+        return $config->toArray();
     }
 }

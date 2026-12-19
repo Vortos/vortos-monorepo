@@ -115,9 +115,24 @@ final class DbalPersistenceExtension extends Extension
             ->setShared(true)
             ->setPublic(false);
 
-        // DBAL Configuration with tracing and logging middleware attached
+        // Every session's tenant settings follow the TenantContext before each statement, so row-level
+        // security judges a statement by the scope it runs in (Tenant\Scope\TenantScopeMiddleware).
+        $container->register(\Vortos\PersistenceDbal\Tenant\Scope\TenantScopeMiddleware::class, \Vortos\PersistenceDbal\Tenant\Scope\TenantScopeMiddleware::class)
+            ->setArgument('$tenantContext', new Reference(\Vortos\Tenant\TenantContext::class, ContainerInterface::NULL_ON_INVALID_REFERENCE))
+            ->setShared(true)
+            ->setPublic(false);
+        // A console process rests in system scope: it is the operator's, not a tenant's.
+        $container->register(\Vortos\PersistenceDbal\Tenant\Scope\ConsoleProcessScopeListener::class, \Vortos\PersistenceDbal\Tenant\Scope\ConsoleProcessScopeListener::class)
+            ->setArgument('$tenantContext', new Reference(\Vortos\Tenant\TenantContext::class))
+            ->addTag('kernel.event_subscriber')
+            ->setShared(true)
+            ->setPublic(false);
+
+        // DBAL Configuration with tracing and logging middleware attached. The tenant scope comes
+        // first, innermost: its own set_config goes straight to the driver, untraced and unlogged.
         $container->register(Configuration::class, Configuration::class)
             ->addMethodCall('setMiddlewares', [[
+                new Reference(\Vortos\PersistenceDbal\Tenant\Scope\TenantScopeMiddleware::class),
                 new Reference(TracingDbalMiddleware::class),
                 new Reference(LoggingDbalMiddleware::class),
                 new Reference(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessMiddleware::class),

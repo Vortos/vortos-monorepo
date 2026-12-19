@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Vortos\Audit\Storage\Dbal\Postgres;
 
 use Doctrine\DBAL\Connection;
+use Vortos\Tenant\Rls\UndecidedScope;
 use Vortos\Audit\Query\Dbal\DbalAuditQueryReader;
 use Vortos\Audit\Search\PostgresFtsSearchIndex;
 
@@ -14,18 +15,19 @@ use Vortos\Audit\Search\PostgresFtsSearchIndex;
  * row-level-security tenant isolation.
  *
  * Every operation is idempotent (IF [NOT] EXISTS / DROP-then-CREATE), so the deploy can run
- * it every time. RLS uses the "restrict only when scoped" pattern: sessions that set the
- * `app.current_tenant` GUC (org read paths, via {@see AuditTenantGuc}) are confined to that
- * tenant's rows; sessions that leave it unset (the async write path, platform reads) are
- * unrestricted — so isolation is enforced exactly where it matters without breaking ingestion.
+ * it every time. RLS reads the session's tenant settings, which the persistence layer keeps equal
+ * to the TenantContext: a tenant session is confined to its tenant's rows; system scope (the async
+ * write path, platform reads) crosses tenants; an undecided session gets what config/tenant.php
+ * says ({@see UndecidedScope}).
  */
 final class PostgresAuditExtrasInstaller
 {
     public const POLICY_NAME = 'audit_tenant_isolation';
 
     public function __construct(
-        private readonly Connection $connection,
-        private readonly string     $table = 'vortos_audit_events',
+        private readonly Connection     $connection,
+        private readonly string         $table = 'vortos_audit_events',
+        private readonly UndecidedScope $undecided = UndecidedScope::Allow,
     ) {}
 
     /** Create the expression GIN index that turns full-text `search` from a scan into a probe. */
@@ -94,21 +96,20 @@ final class PostgresAuditExtrasInstaller
     /** Enable + FORCE row-level security and (re)create the tenant-isolation policy. */
     public function enableRls(): void
     {
-        $this->connection->executeStatement("ALTER TABLE {$this->table} ENABLE ROW LEVEL SECURITY");
-        // FORCE so the policy also applies to the table owner (the app's DB role usually owns it).
-        $this->connection->executeStatement("ALTER TABLE {$this->table} FORCE ROW LEVEL SECURITY");
-        $this->connection->executeStatement('DROP POLICY IF EXISTS ' . self::POLICY_NAME . " ON {$this->table}");
+        // A tenant session reads and writes its own tenant's events; system scope (the ingesting
+        // worker, the platform console) every tenant's; an undecided session what config/tenant.php
+        // says. One transaction, so the table is never left between policies.
+        $predicate = $this->undecided->predicate('tenant_id');
 
-        // Unset/empty GUC (writes, platform reads) → unrestricted. Set GUC (org reads) → that
-        // tenant only. current_setting(..., true) is missing-safe (returns NULL when unset).
-        $predicate =
-            "(current_setting('app.current_tenant', true) IS NULL"
-            . " OR current_setting('app.current_tenant', true) = ''"
-            . " OR tenant_id = current_setting('app.current_tenant', true))";
-
-        $this->connection->executeStatement(
-            'CREATE POLICY ' . self::POLICY_NAME . " ON {$this->table} USING {$predicate} WITH CHECK {$predicate}",
-        );
+        $this->connection->transactional(function (Connection $connection) use ($predicate): void {
+            $connection->executeStatement("ALTER TABLE {$this->table} ENABLE ROW LEVEL SECURITY");
+            // FORCE so the policy also applies to the table owner (the app's DB role usually owns it).
+            $connection->executeStatement("ALTER TABLE {$this->table} FORCE ROW LEVEL SECURITY");
+            $connection->executeStatement('DROP POLICY IF EXISTS ' . self::POLICY_NAME . " ON {$this->table}");
+            $connection->executeStatement(
+                'CREATE POLICY ' . self::POLICY_NAME . " ON {$this->table} USING {$predicate} WITH CHECK {$predicate}",
+            );
+        });
     }
 
     public function disableRls(): void

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Vortos\Search\DependencyInjection;
 
+use Symfony\Component\DependencyInjection\Definition;
+use Vortos\Tenant\Rls\UndecidedScope;
 use Doctrine\DBAL\Connection;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -122,6 +124,9 @@ final class SearchExtension extends Extension
             $container->register(PostgresSearchExtrasInstaller::class, PostgresSearchExtrasInstaller::class)
                 ->setArgument('$connection', new Reference(Connection::class))
                 ->setArgument('$table', $table)
+                ->setArgument('$undecided', (new Definition(UndecidedScope::class))
+                    ->setFactory([UndecidedScope::class, 'from'])
+                    ->setArguments(['%vortos.tenant.undecided%']))
                 ->setPublic(false);
 
             $container->register(SearchPgInstallCommand::class, SearchPgInstallCommand::class)

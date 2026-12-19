@@ -43,7 +43,7 @@ final class DbalMiddlewareOrmBridgePass implements CompilerPassInterface
 
         $middlewares = [];
 
-        foreach ([TracingDbalMiddleware::class, LoggingDbalMiddleware::class, \Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessMiddleware::class] as $id) {
+        foreach ([\Vortos\PersistenceDbal\Tenant\Scope\TenantScopeMiddleware::class, TracingDbalMiddleware::class, LoggingDbalMiddleware::class, \Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessMiddleware::class] as $id) {
             if ($container->hasDefinition($id)) {
                 $middlewares[] = new Reference($id);
             }

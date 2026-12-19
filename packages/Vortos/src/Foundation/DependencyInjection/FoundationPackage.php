@@ -9,6 +9,7 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
 use Vortos\Foundation\Contract\PackageInterface;
 use Vortos\Foundation\DependencyInjection\Compiler\ConsoleCommandPass;
+use Vortos\Foundation\DependencyInjection\Compiler\ConsoleEventDispatcherPass;
 use Vortos\Foundation\DependencyInjection\Compiler\ContainerDumpabilityPass;
 use Vortos\Foundation\DependencyInjection\Compiler\DecoratorCompilerPass;
 use Vortos\Foundation\DependencyInjection\Compiler\DefaultImplCompilerPass;
@@ -30,6 +31,7 @@ final class FoundationPackage implements PackageInterface
     {
         $container->addCompilerPass(new ResettableServicesPass());
         $container->addCompilerPass(new ConsoleCommandPass());
+        $container->addCompilerPass(new ConsoleEventDispatcherPass());
         $container->addCompilerPass(new HealthCheckPass());
         $container->addCompilerPass(new DoctorCheckPass());
         $container->addCompilerPass(new DomainServiceCompilerPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, 20);

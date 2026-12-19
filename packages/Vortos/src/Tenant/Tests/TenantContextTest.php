@@ -96,4 +96,46 @@ final class TenantContextTest extends TestCase
         $this->assertSame('acme', $ctx->tenantId(), 'tenant restored after system scope');
         $this->assertFalse($ctx->isSystem());
     }
+
+    public function test_an_operator_process_rests_in_system_scope_between_units_of_work(): void
+    {
+        $ctx = new TenantContext();
+        $this->assertNull($ctx->scopingDecision(), 'undecided until the process says what it is');
+
+        $ctx->useSystemScopeByDefault();
+        $this->assertSame(TenantContext::SYSTEM, $ctx->scopingDecision());
+
+        $ctx->set('acme');
+        $this->assertSame('acme', $ctx->scopingDecision(), 'a tenant set explicitly still wins');
+
+        $ctx->reset();
+        $this->assertSame(TenantContext::SYSTEM, $ctx->scopingDecision(), 'reset between messages returns to system, not to undecided');
+
+        $inner = $ctx->runAs('acme', fn (): ?string => $ctx->scopingDecision());
+        $this->assertSame('acme', $inner);
+        $this->assertSame(TenantContext::SYSTEM, $ctx->scopingDecision());
+
+        $ctx->clear();
+        $this->assertSame(TenantContext::SYSTEM, $ctx->scopingDecision());
+    }
+
+    public function test_declaring_system_by_default_keeps_a_tenant_already_set(): void
+    {
+        $ctx = new TenantContext();
+        $ctx->set('acme');
+        $ctx->useSystemScopeByDefault();
+
+        $this->assertSame('acme', $ctx->scopingDecision());
+        $ctx->clear();
+        $this->assertSame(TenantContext::SYSTEM, $ctx->scopingDecision());
+    }
+
+    public function test_a_request_process_stays_undecided_after_reset(): void
+    {
+        $ctx = new TenantContext();
+        $ctx->set('acme');
+        $ctx->reset();
+
+        $this->assertNull($ctx->scopingDecision());
+    }
 }

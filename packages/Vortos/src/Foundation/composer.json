@@ -23,5 +23,8 @@
     "symfony/config": "^7.3",
     "symfony/console": "^7.3",
     "symfony/dotenv": "^8.0"
+  },
+  "suggest": {
+    "symfony/event-dispatcher": "Console events: with it, kernel.event_subscriber services subscribed to console.* events run around every console command (ConsoleEventDispatcherPass)."
   }
 }

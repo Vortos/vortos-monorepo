@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Vortos\Search\Index\Dbal\Postgres;
 
 use Doctrine\DBAL\Connection;
+use Vortos\Tenant\Rls\UndecidedScope;
 
 /**
  * Installs the Postgres-only search extras the portable Schema-diff migration can't express:
@@ -26,6 +27,7 @@ final class PostgresSearchExtrasInstaller
     public function __construct(
         private readonly Connection $connection,
         private readonly string $table = 'vortos_search_documents',
+        private readonly UndecidedScope $undecided = UndecidedScope::Allow,
     ) {
     }
 
@@ -60,27 +62,25 @@ final class PostgresSearchExtrasInstaller
     /**
      * Enable + FORCE tenant row-level security and (re)create the isolation policy.
      *
-     * The predicate is deliberately **permissive when the GUC is unset/empty**: the trusted
-     * write paths — the indexing consumer and the backfill command — never set
-     * `app.current_tenant`, so they must be able to write rows for every tenant, while a request
-     * path that DID set the GUC (via the same middleware the audit spine uses) is confined to
-     * its org for both reads (USING) and writes (WITH CHECK). `current_setting(..., true)` is
-     * missing-safe (returns NULL when unset). FORCE applies the policy to the table owner too.
+     * A request bound to an org is confined to its rows for reads (USING) and writes (WITH CHECK);
+     * the trusted write paths — the indexing consumer and the backfill command, console processes in
+     * system scope — write rows for every tenant; an undecided session gets what config/tenant.php
+     * says ({@see UndecidedScope}). FORCE applies the policy to the table owner too. One transaction,
+     * so the table is never left between policies.
      */
     public function enableRls(): void
     {
-        $predicate =
-            "(current_setting('app.current_tenant', true) IS NULL"
-            . " OR current_setting('app.current_tenant', true) = ''"
-            . " OR tenant_id = current_setting('app.current_tenant', true))";
+        $predicate = $this->undecided->predicate('tenant_id');
 
-        $this->connection->executeStatement("ALTER TABLE {$this->table} ENABLE ROW LEVEL SECURITY");
-        $this->connection->executeStatement("ALTER TABLE {$this->table} FORCE ROW LEVEL SECURITY");
-        $this->connection->executeStatement("DROP POLICY IF EXISTS vortos_search_tenant_isolation ON {$this->table}");
-        $this->connection->executeStatement(
-            "CREATE POLICY vortos_search_tenant_isolation ON {$this->table} "
-            . "USING {$predicate} WITH CHECK {$predicate}",
-        );
+        $this->connection->transactional(function (Connection $connection) use ($predicate): void {
+            $connection->executeStatement("ALTER TABLE {$this->table} ENABLE ROW LEVEL SECURITY");
+            $connection->executeStatement("ALTER TABLE {$this->table} FORCE ROW LEVEL SECURITY");
+            $connection->executeStatement("DROP POLICY IF EXISTS vortos_search_tenant_isolation ON {$this->table}");
+            $connection->executeStatement(
+                "CREATE POLICY vortos_search_tenant_isolation ON {$this->table} "
+                . "USING {$predicate} WITH CHECK {$predicate}",
+            );
+        });
     }
 
     public function disableRls(): void

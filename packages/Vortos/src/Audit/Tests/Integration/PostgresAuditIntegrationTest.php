@@ -23,7 +23,6 @@ use Vortos\Audit\SavedView\Dbal\DbalAuditSavedViewStore;
 use Vortos\Audit\Search\PostgresFtsSearchIndex;
 use Vortos\Audit\Storage\Dbal\DbalAuditStore;
 use Vortos\Audit\Storage\Dbal\Lock\PgAdvisoryChainLock;
-use Vortos\Audit\Storage\Dbal\Postgres\AuditTenantGuc;
 use Vortos\Audit\Storage\Dbal\Postgres\PostgresAuditExtrasInstaller;
 
 /**
@@ -201,8 +200,8 @@ final class PostgresAuditIntegrationTest extends TestCase
             'user' => 'audit_app', 'password' => 'pw2', 'dbname' => 'audit',
         ]);
 
-        $guc = new AuditTenantGuc($appConn);
-        $guc->scopeToTenant('rls-a');
+        // What the persistence layer's TenantScopeMiddleware tells a tenant session.
+        $appConn->executeStatement("SELECT set_config('app.current_tenant', 'rls-a', false), set_config('app.tenant_scope', 'tenant', false)");
 
         $countA = (int) $appConn->fetchOne("SELECT COUNT(*) FROM vortos_audit_events WHERE tenant_id = 'rls-a'");
         $countB = (int) $appConn->fetchOne("SELECT COUNT(*) FROM vortos_audit_events WHERE tenant_id = 'rls-b'");

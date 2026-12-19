@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Vortos\Audit\DependencyInjection;
 
+use Symfony\Component\DependencyInjection\Definition;
+use Vortos\Tenant\Rls\UndecidedScope;
 use Doctrine\DBAL\Connection;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -28,13 +30,11 @@ use Vortos\Audit\Console\AuditDoctorCommand;
 use Vortos\Audit\Console\AuditPgInstallCommand;
 use Vortos\Audit\Console\AuditRetentionCommand;
 use Vortos\Audit\Enum\AuditSearchDriver;
-use Vortos\Audit\Http\AuditTenantRlsMiddleware;
 use Vortos\Audit\SavedView\AuditSavedViewStoreInterface;
 use Vortos\Audit\SavedView\Dbal\DbalAuditSavedViewStore;
 use Vortos\Audit\Search\AuditSearchIndexInterface;
 use Vortos\Audit\Search\LikeSearchIndex;
 use Vortos\Audit\Search\PostgresFtsSearchIndex;
-use Vortos\Audit\Storage\Dbal\Postgres\AuditTenantGuc;
 use Vortos\Audit\Storage\Dbal\Postgres\PostgresAuditExtrasInstaller;
 use Vortos\Audit\Admin\AuditAdminService;
 use Vortos\Audit\Admin\AuditPermissionCatalog;
@@ -213,24 +213,14 @@ final class AuditExtension extends Extension
             $container->register(PostgresAuditExtrasInstaller::class, PostgresAuditExtrasInstaller::class)
                 ->setArgument('$connection', new Reference(Connection::class))
                 ->setArgument('$table', $prefix . 'audit_events')
+                ->setArgument('$undecided', (new Definition(UndecidedScope::class))
+                    ->setFactory([UndecidedScope::class, 'from'])
+                    ->setArguments(['%vortos.tenant.undecided%']))
                 ->setPublic(false);
 
-            $container->register(AuditTenantGuc::class, AuditTenantGuc::class)
-                ->setArgument('$connection', new Reference(Connection::class))
-                ->setPublic(true);
-
-            // RLS enforcement: a request middleware sets app.current_tenant per request so the
-            // tenant-isolation policy actually confines org sessions. Only when RLS is enabled
-            // AND vortos-http + vortos-tenant are present (the class's use-imports need them).
-            if (($config['row_level_security'] ?? false) === true
-                && interface_exists('Vortos\Http\Contract\MiddlewareInterface')
-                && class_exists('Vortos\Tenant\TenantContext')) {
-                $container->register(AuditTenantRlsMiddleware::class, AuditTenantRlsMiddleware::class)
-                    ->setArgument('$guc', new Reference(AuditTenantGuc::class))
-                    ->setArgument('$tenantContext', new Reference('Vortos\Tenant\TenantContext'))
-                    ->addTag('vortos.http_middleware')
-                    ->setPublic(false);
-            }
+            // No request middleware of its own: the persistence layer keeps every session's tenant
+            // settings equal to the TenantContext before each statement (vortos-persistence-dbal
+            // TenantScopeMiddleware), which is what the policy reads.
         }
 
         // The install command exists whenever DBAL is present; it refuses to run off Postgres.

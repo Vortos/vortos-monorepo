@@ -23,6 +23,10 @@ use Vortos\Tenant\Exception\MissingTenantContextException;
  *     the message before handling it.
  *   - Migrations / cross-tenant admin: {@see self::runAsSystem()} to bypass
  *     scoping deliberately and auditably.
+ *   - A process whose work is the operator's, not a tenant's (every console
+ *     command: migrations, the scheduler, the message consumers):
+ *     {@see self::useSystemScopeByDefault()} at its entry point, so system scope
+ *     is where it rests between units of work instead of no decision at all.
  *
  * ## How it is consumed
  *
@@ -37,6 +41,9 @@ final class TenantContext implements ResetInterface
 
     private ?string $tenantId = null;
     private bool $system = false;
+
+    /** What clear() and reset() return to: undecided, or system scope for an operator process. */
+    private bool $systemByDefault = false;
 
     public function tenantId(): ?string
     {
@@ -78,10 +85,30 @@ final class TenantContext implements ResetInterface
         $this->system = false;
     }
 
+    /**
+     * No tenant: back to this process's resting scope — undecided, or system scope once
+     * {@see self::useSystemScopeByDefault()} has declared the process an operator's.
+     */
     public function clear(): void
     {
         $this->tenantId = null;
-        $this->system = false;
+        $this->system = $this->systemByDefault;
+    }
+
+    /**
+     * Declare this whole process the operator's: from now on, whenever no tenant is set, the
+     * scope is system rather than undecided. For a console process, declared once at its
+     * entry point; it outlives {@see self::reset()}, which a consumer calls between messages.
+     * Never for a process serving tenants' requests: there "no tenant" must stay undecided, so
+     * the persistence layer can refuse it.
+     */
+    public function useSystemScopeByDefault(): void
+    {
+        $this->systemByDefault = true;
+
+        if ($this->tenantId === null) {
+            $this->system = true;
+        }
     }
 
     /**

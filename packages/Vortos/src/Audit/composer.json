@@ -16,6 +16,7 @@
         "symfony/uid": "^7.0 || ^8.0",
         "symfony/dependency-injection": "^7.0 || ^8.0",
         "vortos/vortos-foundation": "^1.0",
+        "vortos/vortos-tenant": "^1.0",
         "vortos/vortos-domain": "^1.0"
     },
     "suggest": {

@@ -9,7 +9,6 @@ use Vortos\Messaging\Contract\OutboxPollerInterface;
 use Vortos\Messaging\Contract\ProducerInterface;
 use Vortos\Messaging\Definition\WireNaming;
 use Vortos\Messaging\Registry\TransportRegistry;
-use Vortos\Messaging\Serializer\SerializerLocator;
 use Vortos\Tracing\Contract\TracingInterface;
 use Psr\Log\LoggerInterface;
 use Vortos\Observability\Config\ObservabilityModule;
@@ -29,7 +28,6 @@ final class OutboxRelayWorker
     public function __construct(
         private OutboxPollerInterface $poller,
         private ProducerInterface $producer,
-        private SerializerLocator $serializerLocator,
         private TransportRegistry $transportRegistry,
         private LoggerInterface $logger,
         private ?TracingInterface $tracer = null,
@@ -67,8 +65,6 @@ final class OutboxRelayWorker
                     );
                 }
 
-                $serializer = $this->serializerLocator->locate('json');
-                $payload = $serializer->deserialize($outboxMessage->payload, $outboxMessage->payloadType);
 
                 // The outbox column stores the FQCN (in-process storage); the
                 // broker gets the logical wire name. An event reaching the relay
@@ -84,20 +80,24 @@ final class OutboxRelayWorker
 
                 $headers = [
                     'event_id'          => $outboxMessage->eventId,
-                    'payload_type'      => WireNaming::format($wire['name'], $wire['version']),
+                    // The version the row was written as, not today's: its payload is that version's shape,
+                    // and a consumer upcasts it from there.
+                    'payload_type'      => WireNaming::format($wire['name'], $outboxMessage->schemaVersion),
                     'aggregate_id'      => $outboxMessage->aggregateId,
                     'aggregate_type'    => $outboxMessage->aggregateType,
                     'aggregate_version' => (string) $outboxMessage->aggregateVersion,
-                    'schema_version'    => (string) $wire['version'],
+                    'schema_version'    => (string) $outboxMessage->schemaVersion,
                     'occurred_at'       => $outboxMessage->occurredAt->format(DateTimeInterface::ATOM),
                     'correlation_id'    => $outboxMessage->correlationId ?? '',
                     'causation_id'      => $outboxMessage->causationId ?? '',
                     'trace_id'          => $outboxMessage->traceId ?? '',
                 ];
 
-                $this->producer->produce(
+                // Forwarded as written. Rebuilding it through today's event class would fail on a row
+                // written before the class changed shape, or quietly alter it.
+                $this->producer->produceSerialized(
                     $outboxMessage->transportName,
-                    $payload,
+                    $outboxMessage->payload,
                     $headers,
                 );
 

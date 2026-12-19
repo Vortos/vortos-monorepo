@@ -10,7 +10,6 @@ use Vortos\Messaging\Contract\OutboxPollerInterface;
 use Vortos\Messaging\Contract\ProducerInterface;
 use Vortos\Messaging\Outbox\OutboxRelayWorker;
 use Vortos\Messaging\Registry\TransportRegistry;
-use Vortos\Messaging\Serializer\SerializerLocator;
 use Vortos\Messaging\Runtime\OutboxRelayRunner;
 use Vortos\Metrics\Contract\FlushableMetricsInterface;
 
@@ -46,7 +45,6 @@ final class OutboxRelayRunnerTest extends TestCase
         $worker = new OutboxRelayWorker(
             $poller,
             $this->createMock(ProducerInterface::class),
-            new SerializerLocator([]),
             new TransportRegistry([]),
             new NullLogger(),
         );

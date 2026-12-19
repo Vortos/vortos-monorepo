@@ -25,6 +25,12 @@ final class LazyKafkaProducer implements ProducerInterface
         $this->get($transportName)->produceBatch($transportName, $payloads, $headers);
     }
 
+    /** @param array<string, string> $headers */
+    public function produceSerialized(string $transportName, string $payload, array $headers = []): void
+    {
+        $this->get($transportName)->produceSerialized($transportName, $payload, $headers);
+    }
+
     private function get(string $transportName): KafkaProducer
     {
         if (!isset($this->producers[$transportName])) {

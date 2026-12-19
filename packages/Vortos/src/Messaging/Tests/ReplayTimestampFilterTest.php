@@ -202,6 +202,7 @@ final class ReplayTimestampFilterTest extends TestCase
             public function produce(string $transportName, object $payload, array $headers = []): void {}
 
             public function produceBatch(string $transportName, array $payloads, array $headers = []): void {}
+            public function produceSerialized(string $transportName, string $payload, array $headers = []): void {}
         };
     }
 }

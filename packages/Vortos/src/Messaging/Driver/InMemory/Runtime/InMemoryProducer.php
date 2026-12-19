@@ -24,12 +24,15 @@ final class InMemoryProducer implements ProducerInterface
 
     public function produce(string $transportName, object $payload, array $headers = []): void
     {
-        $serializer = $this->serializerLocator->locate('json');
-        $serialized = $serializer->serialize($payload);
+        $this->produceSerialized($transportName, $this->serializerLocator->locate('json')->serialize($payload), $headers);
+    }
 
+    /** @param array<string, string> $headers */
+    public function produceSerialized(string $transportName, string $payload, array $headers = []): void
+    {
         $receivedMessage = new ReceivedMessage(
             id: bin2hex(random_bytes(8)),
-            payload: $serialized,
+            payload: $payload,
             headers: $headers,
             transportName: $transportName,
             receivedAt: new DateTimeImmutable(),

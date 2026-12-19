@@ -57,15 +57,31 @@ final class KafkaProducer implements ProducerInterface
         }
     }
 
+    /** @param array<string, string> $headers */
+    public function produceSerialized(string $transportName, string $payload, array $headers = []): void
+    {
+        $this->send($transportName, $payload, $headers['payload_type'] ?? 'serialized payload', $headers);
+        $this->rdProducer->poll(0);
+    }
+
     private function enqueue(string $transportName, object $payload, array $headers = []): void
     {
-        $payloadClass = $payload::class;
-
         try {
             $transportConfig = $this->transportRegistry->get($transportName);
             $format = $transportConfig['serializer'] ?? $this->defaultSerializer;
-            $serializer = $this->serializerLocator->locate($format);
-            $serialized = $serializer->serialize($payload);
+            $serialized = $this->serializerLocator->locate($format)->serialize($payload);
+        } catch (Throwable $e) {
+            throw ProducerException::forTransport($transportName, $payload::class, $e);
+        }
+
+        $this->send($transportName, $serialized, $payload::class, $headers);
+    }
+
+    /** @param array<string, string> $headers */
+    private function send(string $transportName, string $serialized, string $payloadClass, array $headers): void
+    {
+        try {
+            $transportConfig = $this->transportRegistry->get($transportName);
             $topic = $this->rdProducer->newTopic($transportConfig['subscription']['topic']);
 
             $this->tracer?->injectHeaders($headers);

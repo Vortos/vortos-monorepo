@@ -36,4 +36,15 @@ interface ProducerInterface
      * @param object[] $payloads
      */
     public function produceBatch(string $transportName, array $payloads, array $headers = []): void;
+
+    /**
+     * Produce a payload already serialized as JSON, forwarding its bytes unchanged.
+     *
+     * For the outbox relay: a row is written in the event's shape at the time, and an event class may
+     * change shape before the row is relayed. Rebuilding it through today's class would fail or alter
+     * it; forwarded as written, under the version it was written as, every consumer upcasts it.
+     *
+     * @param array<string, string> $headers
+     */
+    public function produceSerialized(string $transportName, string $payload, array $headers = []): void;
 }

@@ -138,4 +138,14 @@ final class TenantContextTest extends TestCase
 
         $this->assertNull($ctx->scopingDecision());
     }
+
+    public function test_a_missing_tenant_is_a_403_whose_message_names_no_class(): void
+    {
+        $e = \Vortos\Tenant\Exception\MissingTenantContextException::forScopedAccess('App\\Some\\Store');
+        $attrs = (new \ReflectionClass($e))->getAttributes(\Vortos\Domain\Error\HttpStatus::class);
+
+        $this->assertSame(403, $attrs[0]->newInstance()->status);
+        $this->assertStringNotContainsString('App\\', $e->getMessage());
+        $this->assertSame('App\\Some\\Store', $e->what);
+    }
 }

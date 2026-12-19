@@ -65,11 +65,31 @@ final class ConsoleEventDispatcherPassTest extends TestCase
         self::assertSame([], $container->getDefinition(Application::class)->getMethodCalls());
     }
 
+    public function test_a_kernel_subscriber_is_not_switched_on_by_itself(): void
+    {
+        $container = new ContainerBuilder();
+        $container->register(Application::class, Application::class)->setPublic(true);
+        $container->register(ConsoleFixtureSubscriber::class, ConsoleFixtureSubscriber::class)->addTag('kernel.event_subscriber');
+        (new ConsoleEventDispatcherPass())->process($container);
+
+        self::assertFalse($container->hasDefinition(ConsoleEventDispatcherPass::DISPATCHER_ID));
+    }
+
+    public function test_a_tagged_service_that_is_no_subscriber_is_refused(): void
+    {
+        $container = new ContainerBuilder();
+        $container->register(Application::class, Application::class)->setPublic(true);
+        $container->register('not_a_subscriber', \stdClass::class)->addTag(ConsoleEventDispatcherPass::TAG);
+
+        $this->expectException(\LogicException::class);
+        (new ConsoleEventDispatcherPass())->process($container);
+    }
+
     private function container(string $subscriber): ContainerBuilder
     {
         $container = new ContainerBuilder();
         $container->register(Application::class, Application::class)->setPublic(true);
-        $container->register($subscriber, $subscriber)->addTag('kernel.event_subscriber')->setPublic(false);
+        $container->register($subscriber, $subscriber)->addTag(ConsoleEventDispatcherPass::TAG)->setPublic(false);
         $container->addCompilerPass(new ConsoleEventDispatcherPass());
 
         return $container;

@@ -14,13 +14,19 @@ use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
 /**
- * Gives the console {@see Application} an event dispatcher carrying every `kernel.event_subscriber`
- * that subscribes to a console event (`console.command`, `console.terminate`, `console.error`).
+ * Gives the console {@see Application} an event dispatcher carrying the console-event listeners of every
+ * service tagged `vortos.console_event_subscriber` (an {@see EventSubscriberInterface}; only its
+ * `console.*` events are taken).
  *
- * Without one, Symfony never dispatches console events, so a subscriber written for them is dead
- * code that compiles, passes its unit test and does nothing: the entry point of every console
- * process (the consumers among them) went unrecorded, and nothing could declare what a console
- * process is before its command runs.
+ * Without one, Symfony never dispatches console events, so a subscriber written for them is dead code
+ * that compiles, passes its unit test and does nothing: the entry point of every console process (the
+ * consumers among them) went unrecorded, and nothing could declare what a console process is before its
+ * command runs.
+ *
+ * Opt-in by its own tag, not `kernel.event_subscriber`: subscribers written for console events while
+ * none were dispatched have never run in production, and switching all of them on at once is a change
+ * of behaviour each one must be judged for (the metrics flush on console.terminate, for one, would
+ * export from deploy commands that cannot reach the collector).
  *
  * The dispatcher is the console's own, not the HTTP kernel's, and its listeners are LAZY (service
  * closures): building the Application instantiates no subscriber, so a deploy command still boots
@@ -33,6 +39,7 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 final class ConsoleEventDispatcherPass implements CompilerPassInterface
 {
     public const DISPATCHER_ID = 'vortos.console.event_dispatcher';
+    public const TAG = 'vortos.console_event_subscriber';
 
     public function process(ContainerBuilder $container): void
     {
@@ -44,10 +51,10 @@ final class ConsoleEventDispatcherPass implements CompilerPassInterface
         $dispatcher->setPublic(false);
         $listeners = 0;
 
-        foreach (array_keys($container->findTaggedServiceIds('kernel.event_subscriber')) as $id) {
+        foreach (array_keys($container->findTaggedServiceIds(self::TAG)) as $id) {
             $class = $container->getParameterBag()->resolveValue($container->findDefinition($id)->getClass());
             if (!\is_string($class) || !class_exists($class) || !is_subclass_of($class, EventSubscriberInterface::class)) {
-                continue;
+                throw new \LogicException(sprintf('Service "%s" is tagged "%s" but is not an %s.', $id, self::TAG, EventSubscriberInterface::class));
             }
 
             foreach ($class::getSubscribedEvents() as $event => $params) {

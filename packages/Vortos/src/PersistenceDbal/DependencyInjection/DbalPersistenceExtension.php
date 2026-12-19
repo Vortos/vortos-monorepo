@@ -111,7 +111,7 @@ final class DbalPersistenceExtension extends Extension
             ->setPublic(false);
         $container->register(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedAccessEntryListener::class, \Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedAccessEntryListener::class)
             ->setArgument('$recorder', new Reference(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessRecorder::class))
-            ->addTag('kernel.event_subscriber')
+            ->addTag(\Vortos\Foundation\DependencyInjection\Compiler\ConsoleEventDispatcherPass::TAG)
             ->setShared(true)
             ->setPublic(false);
 
@@ -124,7 +124,7 @@ final class DbalPersistenceExtension extends Extension
         // A console process rests in system scope: it is the operator's, not a tenant's.
         $container->register(\Vortos\PersistenceDbal\Tenant\Scope\ConsoleProcessScopeListener::class, \Vortos\PersistenceDbal\Tenant\Scope\ConsoleProcessScopeListener::class)
             ->setArgument('$tenantContext', new Reference(\Vortos\Tenant\TenantContext::class))
-            ->addTag('kernel.event_subscriber')
+            ->addTag(\Vortos\Foundation\DependencyInjection\Compiler\ConsoleEventDispatcherPass::TAG)
             ->setShared(true)
             ->setPublic(false);
 

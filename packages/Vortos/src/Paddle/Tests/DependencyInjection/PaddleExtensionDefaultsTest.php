@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Vortos\Paddle\Tests\DependencyInjection;
 
+use Vortos\Paddle\Gateway\PaddleGateway;
+use Vortos\Payments\Enum\PaymentEnvironment;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Vortos\Paddle\DependencyInjection\PaddleExtension;
@@ -38,6 +40,15 @@ final class PaddleExtensionDefaultsTest extends TestCase
     public function test_mode_defaults_to_sandbox(): void
     {
         $this->assertSame('sandbox', $this->container->getParameter('vortos_paddle.mode'));
+    }
+
+    public function test_a_sandbox_gateway_opens_test_charges(): void
+    {
+        // The default mode is the processor's test account; its charges must never be booked as money.
+        $this->assertSame(
+            PaymentEnvironment::Test,
+            $this->container->getDefinition(PaddleGateway::class)->getArgument('$environment'),
+        );
     }
 
     public function test_webhook_path_defaults(): void

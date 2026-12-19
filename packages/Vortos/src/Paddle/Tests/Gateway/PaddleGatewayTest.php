@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Vortos\Paddle\Tests\Gateway;
 
+use Vortos\Payments\Enum\PaymentEnvironment;
 use PHPUnit\Framework\TestCase;
 use Vortos\Paddle\Gateway\PaddleGateway;
 use Vortos\Paddle\Tests\Gateway\Fake\FakeAdjustmentService;
@@ -39,6 +40,7 @@ final class PaddleGatewayTest extends TestCase
             transactions:     $this->transactions,
             adjustments:      $this->adjustments,
             defaultProductId: 'pro_test',
+            environment:      PaymentEnvironment::Test,
         );
     }
 

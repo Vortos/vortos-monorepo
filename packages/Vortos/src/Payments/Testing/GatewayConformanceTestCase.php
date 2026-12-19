@@ -6,6 +6,7 @@ namespace Vortos\Payments\Testing;
 
 use PHPUnit\Framework\TestCase;
 use Vortos\Payments\Contract\GatewayInterface;
+use Vortos\Payments\Enum\PaymentEnvironment;
 use Vortos\Payments\Contract\SignatureVerifierInterface;
 use Vortos\Payments\Enum\CheckoutMode;
 use Vortos\Payments\Exception\CurrencyNotSupportedException;
@@ -52,6 +53,9 @@ abstract class GatewayConformanceTestCase extends TestCase
 
     /** A payload the verifier must accept. Null when there is no verifier. */
     abstract protected function validSignedPayload(): ?SignedPayload;
+
+    /** The account {@see gateway()} was configured for: live, or the processor's test account. */
+    abstract protected function configuredEnvironment(): PaymentEnvironment;
 
     /**
      * The signed field carrying the charge amount, for form-signed rails.
@@ -156,6 +160,19 @@ abstract class GatewayConformanceTestCase extends TestCase
         self::assertSame($request->total->currency->code, $result->total->currency->code);
         self::assertSame($request->reference, $result->reference, 'Our reference must survive the round trip; the webhook finds the payment by it.');
         self::assertNotSame('', trim($result->gatewayReference));
+    }
+
+    public function testEveryChargeNamesTheAccountThatOpenedIt(): void
+    {
+        $currency = Currency::of($this->gateway()->capabilities()->supportedCurrencies[0]);
+
+        // The books take live money only. A charge from a test account reported as live would be
+        // credited and paid out; a live one reported as test would vanish from them.
+        self::assertSame(
+            $this->configuredEnvironment(),
+            $this->gateway()->createCharge($this->chargeRequestIn($currency))->environment,
+            'A charge must report the account that opened it.',
+        );
     }
 
     public function testCheckoutInstructionMatchesTheDeclaredMode(): void

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Vortos\Paddle\DependencyInjection;
 
 use Doctrine\DBAL\Connection;
+use Vortos\Payments\Enum\PaymentEnvironment;
 use Paddle\SDK\Client as PaddleSdkClient;
 use Paddle\SDK\Environment as PaddleEnvironment;
 use Paddle\SDK\Options as PaddleOptions;
@@ -143,7 +144,7 @@ final class PaddleExtension extends Extension
         $this->registerApiClient($container, $resolved, $prefix);
         $this->registerWebhooks($container, $resolved, $prefix);
         $this->registerOutboxAndAuditLog($container, $resolved, $prefix);
-        $this->registerDomainServices($container, $resolved['default_product_id']);
+        $this->registerDomainServices($container, $resolved['default_product_id'], $resolved['mode']);
     }
 
     private function registerApiClient(ContainerBuilder $container, array $config, string $prefix): void
@@ -394,7 +395,7 @@ final class PaddleExtension extends Extension
             ->setPublic(false);
     }
 
-    private function registerDomainServices(ContainerBuilder $container, string $defaultProductId): void
+    private function registerDomainServices(ContainerBuilder $container, string $defaultProductId, string $mode): void
     {
         $this->registerCustomerServices($container);
         $this->registerTransactionServices($container);
@@ -402,7 +403,7 @@ final class PaddleExtension extends Extension
         $this->registerSubscriptionServices($container);
         $this->registerCheckoutServices($container);
         $this->registerReportServices($container);
-        $this->registerGateway($container, $defaultProductId);
+        $this->registerGateway($container, $defaultProductId, $mode);
     }
 
     /**
@@ -421,7 +422,7 @@ final class PaddleExtension extends Extension
      * differently, and an endpoint that resolved "the verifier" would verify
      * one rail's webhooks with another rail's scheme.
      */
-    private function registerGateway(ContainerBuilder $container, string $defaultProductId): void
+    private function registerGateway(ContainerBuilder $container, string $defaultProductId, string $mode): void
     {
         $container->register(PaddleGateway::class, PaddleGateway::class)
             ->setArguments([
@@ -429,6 +430,7 @@ final class PaddleExtension extends Extension
                 '$transactions'     => new Reference(ImmediateTransactionServiceInterface::class),
                 '$adjustments'      => new Reference(ImmediateAdjustmentServiceInterface::class),
                 '$defaultProductId' => $defaultProductId,
+                '$environment'      => $mode === 'live' ? PaymentEnvironment::Live : PaymentEnvironment::Test,
             ])
             ->setShared(true)
             // Public: the application resolves gateways by concrete class when

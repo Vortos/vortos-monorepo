@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Vortos\Payments\ValueObject;
 
+use Vortos\Payments\Enum\PaymentEnvironment;
+
 /**
  * A checkout the rail has accepted and is waiting for the payer to complete.
  *
@@ -23,6 +25,11 @@ final readonly class ChargeResult
         /** What the payer will be asked for, exactly as priced. */
         public Money               $total,
         public CheckoutInstruction $checkout,
+        /**
+         * The account that opened the charge: live money or a test account's pretend money. Fixed for
+         * the charge's life — its settlement and refunds come from the same account.
+         */
+        public PaymentEnvironment  $environment,
     ) {
         if (trim($gatewayReference) === '') {
             throw new \InvalidArgumentException(

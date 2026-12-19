@@ -24,6 +24,7 @@ use Vortos\Paddle\ValueObject\PaddleTransactionId;
 use Vortos\Paddle\ValueObject\TransactionStatus as PaddleTransactionStatus;
 use Vortos\Payments\Contract\GatewayInterface;
 use Vortos\Payments\Enum\CheckoutMode;
+use Vortos\Payments\Enum\PaymentEnvironment;
 use Vortos\Payments\Enum\TransactionStatus;
 use Vortos\Payments\Exception\ChargeRejectedException;
 use Vortos\Payments\Exception\CurrencyNotSupportedException;
@@ -77,6 +78,8 @@ final class PaddleGateway implements GatewayInterface
          * with a row per registration.
          */
         private readonly string $defaultProductId,
+        /** Live or sandbox: the Paddle account this gateway's API key belongs to. */
+        private readonly PaymentEnvironment $environment,
     ) {}
 
     public function id(): string
@@ -151,6 +154,7 @@ final class PaddleGateway implements GatewayInterface
             gatewayReference: $transactionId->value,
             total:            $request->total,
             checkout:         CheckoutInstruction::overlay($transactionId->value),
+            environment:      $this->environment,
         );
     }
 

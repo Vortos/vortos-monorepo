@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Vortos\Paddle\Tests\Gateway;
 
+use Vortos\Payments\Enum\PaymentEnvironment;
 use Vortos\Paddle\Gateway\PaddleGateway;
 use Vortos\Paddle\Gateway\PaddleSignatureVerifier;
 use Vortos\Paddle\Tests\Gateway\Fake\FakeAdjustmentService;
@@ -39,7 +40,13 @@ final class PaddleGatewayConformanceTest extends GatewayConformanceTestCase
             transactions:     new FakeTransactionService(),
             adjustments:      new FakeAdjustmentService(),
             defaultProductId: 'pro_test',
+            environment:      PaymentEnvironment::Live,
         );
+    }
+
+    protected function configuredEnvironment(): PaymentEnvironment
+    {
+        return PaymentEnvironment::Live;
     }
 
     protected function chargeRequestIn(Currency $currency): ChargeRequest

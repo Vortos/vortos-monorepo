@@ -107,6 +107,7 @@ final class AlertDispatcher implements AlertDispatcherInterface
                 fields: [...$event->labels, ...$event->annotations],
                 links: $event->links,
                 runbookUrl: $event->runbookUrl,
+                action: $event->action,
             );
 
             $result = $notifier->notify($message);

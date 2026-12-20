@@ -38,9 +38,19 @@ final class MessageScrubber
         '/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/',
         // Credit-card-ish: 13-19 digit runs, optionally separated by spaces/dashes.
         '/\b(?:\d[ -]?){13,19}\b/',
-        // Generic long opaque tokens (>= 24 of base64/hex-ish chars).
-        '/\b[A-Za-z0-9_-]{24,}\b/',
     ];
+
+    /**
+     * Generic long opaque tokens (>= 24 of base64/hex-ish chars), applied last.
+     *
+     * Except an identifier written in one case of letters joined by _ or - ("payments_awaiting_review",
+     * "PROCESSOR_STATEMENT_OVERDUE"): that is a name a person wrote, and redacting it turned every probe's
+     * error code in an alert into "[redacted]", leaving the reader nothing to act on. A random token of
+     * this length that has no digit and only one case of letters is vanishingly rare (hex: about 6e-11),
+     * so the exception keeps the rule's purpose.
+     */
+    private const LONG_TOKEN = '/\b[A-Za-z0-9_-]{24,}\b/';
+    private const WRITTEN_IDENTIFIER = '/^(?:[a-z]+(?:[_-][a-z]+)+|[A-Z]+(?:[_-][A-Z]+)+)$/';
 
     public function scrub(string $value): string
     {
@@ -51,7 +61,13 @@ final class MessageScrubber
             }
         }
 
-        return $value;
+        $replaced = preg_replace_callback(
+            self::LONG_TOKEN,
+            static fn (array $match): string => preg_match(self::WRITTEN_IDENTIFIER, $match[0]) === 1 ? $match[0] : self::REDACTED,
+            $value,
+        );
+
+        return $replaced ?? $value;
     }
 
     /**

@@ -25,6 +25,7 @@ final readonly class NotifierMessage
         public array $fields,
         public array $links,
         public ?string $runbookUrl = null,
+        public ?string $action = null,
     ) {
         if ($idempotencyKey === '') {
             throw new InvalidArgumentException('NotifierMessage idempotencyKey must not be empty.');

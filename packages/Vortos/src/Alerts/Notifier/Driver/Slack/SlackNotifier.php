@@ -43,12 +43,21 @@ final class SlackNotifier implements NotifierInterface
             return NotificationResult::failed('slack', $e->getMessage());
         }
 
+        // Read top to bottom by someone who has only this message: what is wrong, the detail, what to do,
+        // then the identifying labels on one quiet line.
         $lines = [sprintf('*[%s] %s*', strtoupper($message->severity->value), $message->title), $message->body];
-        foreach ($message->fields as $key => $value) {
-            $lines[] = sprintf('%s: %s', $key, $value);
+        if ($message->action !== null) {
+            $lines[] = "*What to do:* {$message->action}";
         }
         if ($message->runbookUrl !== null) {
             $lines[] = "Runbook: {$message->runbookUrl}";
+        }
+        if ($message->fields !== []) {
+            $pairs = [];
+            foreach ($message->fields as $key => $value) {
+                $pairs[] = sprintf('%s: %s', $key, $value);
+            }
+            $lines[] = '`' . str_replace('`', "'", implode(' · ', $pairs)) . '`';
         }
 
         $payload = ['text' => implode("\n", $lines)];

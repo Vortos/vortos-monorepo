@@ -94,6 +94,7 @@ final class OutboxNotifier implements NotifierInterface
             'fields' => $message->fields,
             'links' => $message->links,
             'runbook_url' => $message->runbookUrl,
+            'action' => $message->action,
         ];
     }
 
@@ -111,6 +112,8 @@ final class OutboxNotifier implements NotifierInterface
                 fields: (array) $data['fields'],
                 links: (array) $data['links'],
                 runbookUrl: $data['runbook_url'] !== null ? (string) $data['runbook_url'] : null,
+                // Spooled before this field existed: no action, not a failure.
+                action: isset($data['action']) ? (string) $data['action'] : null,
             );
         } catch (Throwable) {
             return null;

@@ -44,6 +44,9 @@ final class TelegramNotifier implements NotifierInterface
         }
 
         $lines = [sprintf('[%s] %s', strtoupper($message->severity->value), $message->title), $message->body];
+        if ($message->action !== null) {
+            $lines[] = "What to do: {$message->action}";
+        }
         foreach ($message->fields as $key => $value) {
             $lines[] = sprintf('%s: %s', $key, $value);
         }

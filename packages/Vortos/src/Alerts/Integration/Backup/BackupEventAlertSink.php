@@ -35,6 +35,34 @@ final class BackupEventAlertSink implements BackupEventSinkInterface
      */
     public const LATCHED_RULE_IDS = [BackupEvent::TYPE_DRILL_FAILED, BackupEvent::TYPE_DRILL_OVER_OBJECTIVE];
 
+    /** What each event means, in the words a person reading the notification needs. */
+    private const TITLES = [
+        BackupEvent::TYPE_FAILED => 'A backup failed',
+        BackupEvent::TYPE_INTEGRITY_FAILED => 'A backup failed its integrity check',
+        BackupEvent::TYPE_DRILL_FAILED => 'A restore test failed: the latest backup could not be restored',
+        BackupEvent::TYPE_DRILL_OVER_OBJECTIVE => 'A restore test took longer than the recovery-time objective',
+        BackupEvent::TYPE_REPLICATION_FAILED => 'Copying a backup off-site failed',
+        BackupEvent::TYPE_IMMUTABILITY_VIOLATION => 'A backup is no longer protected from deletion',
+        BackupEvent::TYPE_STALE => 'No recent backup',
+        BackupEvent::TYPE_ARCHIVE_QUEUE_FILLING => 'Database change logs are piling up before being archived',
+        BackupEvent::TYPE_ARCHIVE_GAP => 'Database change logs are missing from the archive',
+        BackupEvent::TYPE_OFFSITE_WAL_LAGGING => 'The off-site copy of the database change logs is behind',
+    ];
+
+    /** The first step for each, so the message is actionable without the runbook to hand. */
+    private const ACTIONS = [
+        BackupEvent::TYPE_FAILED => 'Read the error above, then the backup worker log on the backup node; the next scheduled run retries.',
+        BackupEvent::TYPE_INTEGRITY_FAILED => 'Do not rely on this backup. Take a fresh full backup and check the repository with pgbackrest check.',
+        BackupEvent::TYPE_DRILL_FAILED => 'Backups are still being taken; the restore test is what failed. Read the error above and the drill report before the next drill.',
+        BackupEvent::TYPE_DRILL_OVER_OBJECTIVE => 'Recovery would take longer than promised. Take a full backup sooner, or raise the objective deliberately.',
+        BackupEvent::TYPE_REPLICATION_FAILED => 'Check the off-site credentials and bucket; the primary copy is unaffected.',
+        BackupEvent::TYPE_IMMUTABILITY_VIOLATION => 'Check the off-site bucket\'s Object Lock settings now: this copy is the one that survives a compromised server.',
+        BackupEvent::TYPE_STALE => 'Check the backup worker is running on the backup node and read its log.',
+        BackupEvent::TYPE_ARCHIVE_QUEUE_FILLING => 'Check archiving can reach the repository (credentials, network, bucket cap) before the queue overflows.',
+        BackupEvent::TYPE_ARCHIVE_GAP => 'Take a fresh full backup: point-in-time recovery cannot cross the gap.',
+        BackupEvent::TYPE_OFFSITE_WAL_LAGGING => 'Check the off-site credentials and bucket cap; the primary archive is unaffected.',
+    ];
+
     public function __construct(
         private readonly AlertDispatcherInterface $dispatcher,
         /**
@@ -74,7 +102,7 @@ final class BackupEventAlertSink implements BackupEventSinkInterface
             $this->dispatcher->dispatch(AlertEvent::scrubbed(
                 ruleId: $event->type,
                 severity: $severity,
-                title: sprintf('Backup event: %s', $event->type),
+                title: self::TITLES[$event->type] ?? sprintf('Backup event: %s', $event->type),
                 summary: $event->message . ($event->error !== null ? ' — ' . $event->error : ''),
                 source: AlertSource::Backup,
                 env: $event->environment,
@@ -83,6 +111,7 @@ final class BackupEventAlertSink implements BackupEventSinkInterface
                 annotations: [],
                 links: [],
                 occurredAt: $event->occurredAt,
+                action: self::ACTIONS[$event->type] ?? null,
             ));
         } catch (Throwable) {
             // Never fail (or mask) a backup because the alerter broke.

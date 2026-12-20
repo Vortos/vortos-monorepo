@@ -37,6 +37,9 @@ final class MessageScrubberTest extends TestCase
             'api-key-kv' => ['api_key: AKIA1234567890ABCDEF', 'AKIA1234567890ABCDEF'],
             'card' => ['card 4111 1111 1111 1111 declined', '4111 1111 1111 1111'],
             'long-token' => ['session ABCDEFGHIJKLMNOPQRSTUVWXYZ012345', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ012345'],
+            'long-token-mixed-case' => ['key aBcDeFgHiJkLmNoPqRsTuVwXyZ', 'aBcDeFgHiJkLmNoPqRsTuVwXyZ'],
+            'long-token-hex' => ['sig 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b', '9f86d081884c7d659a2feaa0c55ad015'],
+            'long-token-snake-with-digits' => ['id user_01a2895d_9181_703f_bdca', 'user_01a2895d_9181_703f_bdca'],
         ];
     }
 
@@ -45,6 +48,15 @@ final class MessageScrubberTest extends TestCase
         $safe = 'Order 42 failed in module Billing at step 3';
 
         self::assertSame($safe, $this->scrubber->scrub($safe));
+    }
+
+    public function test_keeps_an_identifier_a_person_wrote(): void
+    {
+        // An alert's error code is the first thing its reader needs; it used to arrive as "[redacted]".
+        self::assertSame(
+            'payments_awaiting_review — open: 2; PROCESSOR_STATEMENT_OVERDUE; sms-providers-not-configured',
+            $this->scrubber->scrub('payments_awaiting_review — open: 2; PROCESSOR_STATEMENT_OVERDUE; sms-providers-not-configured'),
+        );
     }
 
     public function test_scrub_context_redacts_secret_keys(): void

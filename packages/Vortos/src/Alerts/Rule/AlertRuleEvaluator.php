@@ -47,7 +47,7 @@ final class AlertRuleEvaluator
         return AlertEvent::scrubbed(
             ruleId: $rule->id,
             severity: $severity,
-            title: $title,
+            title: $rule->title ?? $title,
             summary: $summary,
             source: $source,
             env: $env,
@@ -56,6 +56,8 @@ final class AlertRuleEvaluator
             annotations: [],
             links: [],
             occurredAt: $occurredAt,
+            runbookUrl: $rule->runbookUrl,
+            action: $rule->action,
         );
     }
 

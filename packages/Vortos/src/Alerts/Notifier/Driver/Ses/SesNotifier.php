@@ -49,6 +49,9 @@ final class SesNotifier implements NotifierInterface
         }
 
         $lines = [$message->body];
+        if ($message->action !== null) {
+            $lines[] = "What to do: {$message->action}";
+        }
         foreach ($message->fields as $key => $value) {
             $lines[] = sprintf('%s: %s', $key, $value);
         }

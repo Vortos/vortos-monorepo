@@ -116,7 +116,7 @@ final class HealthProbeAlertSource implements AlertSourceInterface
         return new HealthProbeSample(
             failing: $result->status === ProbeStatus::Fail,
             probeName: $probe->name(),
-            detail: $result->errorCode ?? '',
+            detail: ProbeFailureDescription::of($result),
         );
     }
 

@@ -117,4 +117,49 @@ final class AlertRuleEvaluatorTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->evaluator()->evaluate($rule, new BackupFailedSample(true), 'prod', null, $this->now());
     }
+
+    public function test_a_rule_names_the_failure_and_the_first_step_in_its_own_words(): void
+    {
+        $rule = new AlertRule(
+            'payments-awaiting-review',
+            Severity::Critical,
+            AlertRuleKind::HealthProbeFailing,
+            new NoCondition(),
+            labels: ['probe' => 'payment-reviews'],
+            title: 'Payments set aside for review',
+            action: 'Resolve them in the admin console.',
+            runbookUrl: 'https://docs.example/payments',
+        );
+
+        $event = $this->evaluator()->evaluate($rule, new HealthProbeSample(true, 'payment-reviews', 'payments_awaiting_review — open: 2'), 'prod', null, $this->now());
+
+        self::assertNotNull($event);
+        self::assertSame('Payments set aside for review', $event->title);
+        self::assertSame('payments_awaiting_review — open: 2', $event->summary);
+        self::assertSame('Resolve them in the admin console.', $event->action);
+        self::assertSame('https://docs.example/payments', $event->runbookUrl);
+    }
+
+    public function test_without_a_title_the_generated_one_is_kept(): void
+    {
+        $rule = new AlertRule('p', Severity::Warning, AlertRuleKind::HealthProbeFailing, new NoCondition(), labels: ['probe' => 'p']);
+
+        $event = $this->evaluator()->evaluate($rule, new HealthProbeSample(true, 'p'), 'prod', null, $this->now());
+
+        self::assertNotNull($event);
+        self::assertSame('Health probe failing: p', $event->title);
+        self::assertNull($event->action);
+    }
+
+    public function test_a_blank_title_or_a_plain_http_runbook_is_refused(): void
+    {
+        foreach ([['title' => ' '], ['action' => ''], ['runbookUrl' => 'http://docs.example']] as $bad) {
+            try {
+                new AlertRule('p', Severity::Warning, AlertRuleKind::HealthProbeFailing, new NoCondition(), ...$bad);
+                self::fail('accepted ' . json_encode($bad));
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
 }

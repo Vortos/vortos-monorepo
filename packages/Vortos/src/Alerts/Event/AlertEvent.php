@@ -37,6 +37,7 @@ final readonly class AlertEvent
         public array $links,
         public DateTimeImmutable $occurredAt,
         public ?string $runbookUrl = null,
+        public ?string $action = null,
     ) {
         if ($ruleId === '') {
             throw new InvalidArgumentException('AlertEvent ruleId must not be empty.');
@@ -76,6 +77,7 @@ final readonly class AlertEvent
         array $links,
         DateTimeImmutable $occurredAt,
         ?string $runbookUrl = null,
+        ?string $action = null,
         MessageScrubber $scrubber = new MessageScrubber(),
     ): self {
         $scrubbedAnnotations = [];
@@ -96,6 +98,7 @@ final readonly class AlertEvent
             $links,
             $occurredAt,
             $runbookUrl,
+            $action,
         );
     }
 }

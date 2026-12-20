@@ -164,4 +164,34 @@ final class OutboxNotifierTest extends TestCase
         $outbox->drain();
         self::assertSame(1, $inner->calls, 'a retried idempotency key must never double-page');
     }
+
+    public function test_the_first_step_survives_the_spool(): void
+    {
+        $inner = new class implements NotifierInterface {
+            public ?NotifierMessage $received = null;
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+
+            public function notify(NotifierMessage $message): NotificationResult
+            {
+                $this->received = $message;
+
+                return NotificationResult::delivered('fake');
+            }
+
+            public function capabilities(): CapabilityDescriptor
+            {
+                return CapabilityDescriptor::create([]);
+            }
+        };
+
+        $outbox = new OutboxNotifier($inner, $this->spool());
+        $outbox->notify(new NotifierMessage('k', Severity::Warning, 'title', 'body', [], [], null, 'Do this first.'));
+        $outbox->drain();
+
+        self::assertSame('Do this first.', $inner->received?->action);
+    }
 }

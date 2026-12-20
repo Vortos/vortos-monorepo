@@ -16,11 +16,11 @@ use Vortos\Alerts\Severity;
 
 final class DedupeTest extends TestCase
 {
-    private function event(DateTimeImmutable $at): AlertEvent
+    private function event(DateTimeImmutable $at, Severity $severity = Severity::Critical): AlertEvent
     {
         return AlertEvent::scrubbed(
             ruleId: 'storm-rule',
-            severity: Severity::Critical,
+            severity: $severity,
             title: 't',
             summary: 's',
             source: AlertSource::Health,
@@ -97,6 +97,44 @@ final class DedupeTest extends TestCase
             \count($reminderMinutes),
             'six hours of a firing alert must not produce dozens of pages',
         );
+    }
+
+    public function test_each_severity_follows_its_own_reminder_schedule(): void
+    {
+        // A warning nobody can act on until working hours came back six times a day under the page's
+        // schedule (116 "statement overdue" messages in a month). Its own schedule brings it back daily;
+        // a page keeps the fast one.
+        $dedupe = new Dedupe(
+            new ReminderBackoff(initialSeconds: 600, maxSeconds: 14_400),
+            [Severity::Warning->value => new ReminderBackoff(initialSeconds: 86_400, maxSeconds: 86_400)],
+        );
+        $window = new DedupeWindow(3_600);
+        $start = new DateTimeImmutable('2026-01-01T00:00:00+00:00');
+
+        $count = function (Severity $severity) use ($dedupe, $window, $start): int {
+            $state = null;
+            $reminders = 0;
+            // Three days observed every ten minutes.
+            for ($minute = 0; $minute < 3 * 1_440; $minute += 10) {
+                $at = $start->modify("+{$minute} minutes");
+                $outcome = $dedupe->evaluate($this->event($at, $severity), $state, $window, $at);
+                $state = $outcome->nextState;
+                if ($outcome->decision === DedupeDecision::Digest) {
+                    $reminders++;
+                }
+            }
+
+            return $reminders;
+        };
+
+        self::assertSame(2, $count(Severity::Warning), 'a warning is repeated once a day');
+        self::assertGreaterThan(10, $count(Severity::Critical), 'a page keeps its own, faster schedule');
+    }
+
+    public function test_an_unknown_severity_key_is_refused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new Dedupe(new ReminderBackoff(), ['urgent' => new ReminderBackoff()]);
     }
 
     public function test_window_expiry_resets_to_new(): void

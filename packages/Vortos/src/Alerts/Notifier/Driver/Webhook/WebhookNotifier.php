@@ -49,6 +49,7 @@ final class WebhookNotifier implements NotifierInterface
             'fields' => $message->fields,
             'links' => $message->links,
             'runbook_url' => $message->runbookUrl,
+            'action' => $message->action,
         ];
 
         if (!$this->transport->send($url, $payload)) {

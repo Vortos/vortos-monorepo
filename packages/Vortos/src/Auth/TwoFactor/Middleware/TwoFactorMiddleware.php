@@ -14,7 +14,7 @@ use Vortos\Auth\Identity\CurrentUserProvider;
 use Vortos\Auth\TwoFactor\Contract\TwoFactorVerifierInterface;
 
 /**
- * Enforces #[Requires2FA] on controllers.
+ * Enforces #[Requires2FA]: on a controller class, for all its actions; on a method, for that action only.
  *
  * Runs at TWO_FACTOR (order 650) — after auth (700), before user rate limit (625).
  * Zero reflection — reads compile-time map.
@@ -25,7 +25,8 @@ use Vortos\Auth\TwoFactor\Contract\TwoFactorVerifierInterface;
 final class TwoFactorMiddleware implements MiddlewareInterface
 {
     /**
-     * @param list<string> $protectedControllers Pre-built by TwoFactorCompilerPass.
+     * @param list<string> $protectedControllers Pre-built by TwoFactorCompilerPass: "Class" for a
+     *                                          class-level attribute, "Class::method" for a method.
      */
     public function __construct(
         private CurrentUserProvider       $currentUser,
@@ -35,9 +36,7 @@ final class TwoFactorMiddleware implements MiddlewareInterface
 
     public function handle(Request $request, \Closure $next): Response
     {
-        $controller = $this->extractControllerClass($request->attributes->get('_controller'));
-
-        if ($controller === null || !in_array($controller, $this->protectedControllers, true)) {
+        if (!$this->isProtected($request->attributes->get('_controller'))) {
             return $next($request);
         }
 
@@ -71,17 +70,30 @@ final class TwoFactorMiddleware implements MiddlewareInterface
         return $next($request);
     }
 
-    private function extractControllerClass(mixed $controller): ?string
+    private function isProtected(mixed $controller): bool
+    {
+        [$class, $method] = $this->controllerAction($controller);
+
+        return $class !== null
+            && (in_array($class, $this->protectedControllers, true)
+                || in_array($class . '::' . $method, $this->protectedControllers, true));
+    }
+
+    /** @return array{0: ?string, 1: string} the controller's class and the method the route calls */
+    private function controllerAction(mixed $controller): array
     {
         if (is_string($controller)) {
-            return explode('::', $controller)[0];
+            $parts = explode('::', $controller, 2);
+
+            return [$parts[0], $parts[1] ?? '__invoke'];
         }
         if (is_array($controller)) {
-            return is_object($controller[0]) ? get_class($controller[0]) : $controller[0];
+            return [is_object($controller[0]) ? get_class($controller[0]) : (string) $controller[0], (string) ($controller[1] ?? '__invoke')];
         }
         if (is_object($controller)) {
-            return get_class($controller);
+            return [get_class($controller), '__invoke'];
         }
-        return null;
+
+        return [null, '__invoke'];
     }
 }

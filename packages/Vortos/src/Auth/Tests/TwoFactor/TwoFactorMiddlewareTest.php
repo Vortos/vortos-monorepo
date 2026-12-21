@@ -102,4 +102,40 @@ final class TwoFactorMiddlewareTest extends TestCase
         // AuthMiddleware handles 401 — 2FA just lets it through
         $this->assertSame(200, $response->getStatusCode());
     }
+
+    public function test_a_method_level_requirement_guards_that_action_and_not_its_siblings(): void
+    {
+        $verifier = $this->createMock(TwoFactorVerifierInterface::class);
+        $verifier->method('isVerified')->willReturn(false);
+        $verifier->method('getChallengeUrl')->willReturn('/auth/2fa/challenge');
+
+        $middleware = new TwoFactorMiddleware($this->makeProvider(), $verifier, ['App\Accounts::delete']);
+
+        $this->assertSame(403, $middleware->handle($this->makeRequest('App\Accounts::delete'), $this->next())->getStatusCode());
+        $this->assertSame(200, $middleware->handle($this->makeRequest('App\Accounts::find'), $this->next())->getStatusCode());
+        $this->assertSame(200, $middleware->handle($this->makeRequest('App\Accounts'), $this->next())->getStatusCode());
+    }
+
+    public function test_an_invokable_controller_guarded_on_its_invoke_method_is_guarded(): void
+    {
+        $verifier = $this->createMock(TwoFactorVerifierInterface::class);
+        $verifier->method('isVerified')->willReturn(false);
+        $verifier->method('getChallengeUrl')->willReturn('/auth/2fa/challenge');
+
+        $middleware = new TwoFactorMiddleware($this->makeProvider(), $verifier, ['App\Delete::__invoke']);
+
+        $this->assertSame(403, $middleware->handle($this->makeRequest('App\Delete'), $this->next())->getStatusCode());
+        $this->assertSame(403, $middleware->handle($this->makeRequest('App\Delete::__invoke'), $this->next())->getStatusCode());
+    }
+
+    public function test_a_class_level_requirement_guards_every_action(): void
+    {
+        $verifier = $this->createMock(TwoFactorVerifierInterface::class);
+        $verifier->method('isVerified')->willReturn(false);
+        $verifier->method('getChallengeUrl')->willReturn('/auth/2fa/challenge');
+
+        $middleware = new TwoFactorMiddleware($this->makeProvider(), $verifier, ['App\Accounts']);
+
+        $this->assertSame(403, $middleware->handle($this->makeRequest('App\Accounts::find'), $this->next())->getStatusCode());
+    }
 }

@@ -128,6 +128,9 @@ final class TwoFactorCompilerPass implements CompilerPassInterface
 
             $reflection = new \ReflectionClass($class);
 
+            // On the class, every action of the controller needs it; on a method, that action
+            // alone. Recording the class for a method-level attribute made its siblings demand a
+            // second factor too: a controller with a guarded delete refused its unguarded find.
             if (!empty($reflection->getAttributes(Requires2FA::class))) {
                 $protectedControllers[] = $class;
                 continue;
@@ -135,8 +138,7 @@ final class TwoFactorCompilerPass implements CompilerPassInterface
 
             foreach ($reflection->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
                 if (!empty($method->getAttributes(Requires2FA::class))) {
-                    $protectedControllers[] = $class;
-                    break;
+                    $protectedControllers[] = $class . '::' . $method->getName();
                 }
             }
         }

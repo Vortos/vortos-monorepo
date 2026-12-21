@@ -131,6 +131,21 @@ final class TwoFactorCompilerPassTest extends TestCase
         $this->assertFalse($c->hasAlias(TwoFactorVerifierInterface::class));
         $this->assertNull($c->getDefinition(TwoFactorMiddleware::class)->getArgument('$verifier'));
     }
+
+    public function test_a_method_attribute_protects_that_method_and_a_class_attribute_the_class(): void
+    {
+        $c = $this->containerWithMiddleware();
+        $this->registerVerifier($c, 'app.verifier', TfcpVerifierA::class);
+        $this->registerProtectedController($c);
+        $c->setDefinition(TfcpProtectedClass::class, (new Definition(TfcpProtectedClass::class))->addTag('vortos.api.controller'));
+
+        (new TwoFactorCompilerPass())->process($c);
+
+        $this->assertSame(
+            [TfcpProtectedController::class . '::action', TfcpProtectedClass::class],
+            $c->getDefinition(TwoFactorMiddleware::class)->getArgument('$protectedControllers'),
+        );
+    }
 }
 
 class TfcpVerifierA implements TwoFactorVerifierInterface
@@ -149,4 +164,12 @@ class TfcpProtectedController
 {
     #[Requires2FA]
     public function action(): void {}
+
+    public function find(): void {}
+}
+
+#[Requires2FA]
+class TfcpProtectedClass
+{
+    public function __invoke(): void {}
 }

@@ -42,6 +42,13 @@ final readonly class PaymentEvent
         public \DateTimeImmutable $occurredAt = new \DateTimeImmutable(),
         /** The gateway's own words, for a person reading the record. */
         public ?string            $message = null,
+        /**
+         * The id of the merchant account whose credentials verified this notification, on a rail that
+         * can hold several; null on a rail with one. A reader must check it is the account the checkout
+         * was opened on ({@see \Vortos\Payments\ValueObject\ChargeResult::$account}), or one seller
+         * holding their own account's secret could report another's checkout as paid.
+         */
+        public ?string            $account = null,
     ) {
         if (trim($gateway) === '') {
             throw new \InvalidArgumentException('A payment event must name its gateway.');

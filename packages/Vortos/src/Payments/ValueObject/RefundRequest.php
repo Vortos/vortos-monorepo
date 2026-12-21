@@ -20,6 +20,8 @@ final readonly class RefundRequest
         public ?Money  $amount,
         public string  $reason,
         public string  $idempotencyKey,
+        /** The merchant account the charge was taken on, as its {@see ChargeResult} named it; null for the rail's own. */
+        public ?string $account = null,
     ) {
         if (trim($gatewayReference) === '') {
             throw new \InvalidArgumentException('A refund needs the rail-side reference of the charge it reverses.');

@@ -42,6 +42,12 @@ final readonly class ChargeRequest
         /** Where the payer lands after abandoning. Required by redirect rails. */
         public ?string      $cancelUrl = null,
         public array        $metadata = [],
+        /**
+         * Which of the rail's merchant accounts this is on: null for the rail's own default account, or
+         * the id of another account the rail knows (a seller's own account on a platform). Opaque to
+         * everything but the rail, and fixed for the life of the charge.
+         */
+        public ?string      $account = null,
     ) {
         if (trim($reference) === '') {
             throw new \InvalidArgumentException('A charge needs a reference; it is how the webhook finds the payment.');
@@ -67,6 +73,10 @@ final readonly class ChargeRequest
                 $total->currency->code,
                 $total->minorUnits,
             ));
+        }
+
+        if ($account !== null && trim($account) === '') {
+            throw new \InvalidArgumentException('A charge on a named account must name it; null means the rail\'s own account.');
         }
 
         if ($total->isZero()) {

@@ -30,6 +30,12 @@ final readonly class ChargeResult
          * the charge's life — its settlement and refunds come from the same account.
          */
         public PaymentEnvironment  $environment,
+        /**
+         * The id of the merchant account that opened it, on a rail that can hold several (the platform's
+         * own included); null on a rail with one. Kept with the charge, so its notifications are checked
+         * against, and its refunds sent to, the same account.
+         */
+        public ?string             $account = null,
     ) {
         if (trim($gatewayReference) === '') {
             throw new \InvalidArgumentException(

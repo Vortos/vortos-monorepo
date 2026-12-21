@@ -25,6 +25,11 @@ final class PersistenceMetricDefinitions implements MetricDefinitionProviderInte
                 ['driver'],
                 self::DURATION_BUCKETS_MS,
             ),
+            MetricDefinition::counter(
+                'tenancy_unscoped_access_total',
+                'Tenant tables used with no tenant scope decided, once per entry point, table and verb per process. Should stay at zero.',
+                ['table', 'verb'],
+            ),
         ];
     }
 }

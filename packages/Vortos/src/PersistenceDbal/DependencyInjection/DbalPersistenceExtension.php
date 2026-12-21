@@ -103,8 +103,10 @@ final class DbalPersistenceExtension extends Extension
             ->setArgument('$tenantContext', new Reference(\Vortos\Tenant\TenantContext::class, ContainerInterface::NULL_ON_INVALID_REFERENCE))
             ->setArgument('$logger', new Reference(LoggerInterface::class))
             ->setArgument('$enabled', '%env(bool:default:vortos.tenancy.audit_unscoped_default:VORTOS_TENANCY_AUDIT_UNSCOPED)%')
+            ->setArgument('$listeners', new \Symfony\Component\DependencyInjection\Argument\TaggedIteratorArgument(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessListener::TAG))
             ->setShared(true)
-            ->setPublic(false);
+            // Public so a suite that drives requests through the kernel can read what was recorded.
+            ->setPublic(true);
         $container->register(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessMiddleware::class, \Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessMiddleware::class)
             ->setArgument('$recorder', new Reference(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessRecorder::class))
             ->setShared(true)

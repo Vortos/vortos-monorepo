@@ -33,4 +33,6 @@ enum MetricLabel: string
     case Engine = 'engine';
     case Environment = 'environment';
     case Kind = 'kind';
+    case Table = 'table';
+    case Verb = 'verb';
 }

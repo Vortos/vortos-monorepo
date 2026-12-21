@@ -10,6 +10,7 @@ use Doctrine\DBAL\Driver\Result;
 use Doctrine\DBAL\Driver\Statement;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
+use Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessListener;
 use Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessRecorder;
 use Vortos\Tenant\TenantContext;
 
@@ -47,7 +48,8 @@ final class UnscopedTenantAccessRecorderTest extends TestCase
         };
     }
 
-    private function recorder(bool $enabled = true): UnscopedTenantAccessRecorder
+    /** @param iterable<\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessListener> $listeners */
+    private function recorder(bool $enabled = true, iterable $listeners = []): UnscopedTenantAccessRecorder
     {
         $logged = &$this->logged;
         $logger = new class ($logged) extends AbstractLogger {
@@ -59,7 +61,7 @@ final class UnscopedTenantAccessRecorderTest extends TestCase
             }
         };
 
-        $recorder = new UnscopedTenantAccessRecorder($this->tenant, $logger, enabled: $enabled);
+        $recorder = new UnscopedTenantAccessRecorder($this->tenant, $logger, enabled: $enabled, listeners: $listeners);
         $recorder->enter('GET /api/public/forms/{id}');
 
         return $recorder;
@@ -115,5 +117,73 @@ final class UnscopedTenantAccessRecorderTest extends TestCase
 
         self::assertSame(['tenancy_audit', 'entry', 'table', 'verb'], array_keys($this->logged[0][1]));
         self::assertStringNotContainsString('example.com', json_encode($this->logged, JSON_THROW_ON_ERROR));
+    }
+
+    public function test_what_an_entry_point_reached_is_kept_for_a_test_suite_and_forgotten_on_reset(): void
+    {
+        $recorder = $this->recorder();
+        $recorder->observe($this->raw, 'SELECT * FROM forms WHERE id = ?');
+        $recorder->observe($this->raw, 'SELECT * FROM forms WHERE id = ?');
+
+        self::assertSame([['entry' => 'GET /api/public/forms/{id}', 'table' => 'forms', 'verb' => 'select']], $recorder->recorded());
+
+        $recorder->reset();
+        self::assertSame([], $recorder->recorded());
+
+        $recorder->observe($this->raw, 'SELECT * FROM forms WHERE id = ?');
+        self::assertCount(1, $recorder->recorded(), 'after a reset the same use is recorded again');
+    }
+
+    public function test_use_outside_an_entry_point_is_logged_but_not_kept(): void
+    {
+        $recorder = $this->recorder();
+        $recorder->enter('unknown');
+        $recorder->observe($this->raw, 'DELETE FROM entries WHERE id = ?');
+
+        self::assertSame(['entries:delete'], $this->tables());
+        self::assertSame([], $recorder->recorded());
+    }
+
+    public function test_listeners_are_told_once_and_a_failing_listener_does_not_fail_the_statement(): void
+    {
+        $told = new \ArrayObject();
+        $listener = new class ($told) implements UnscopedTenantAccessListener {
+            public function __construct(private \ArrayObject $told) {}
+
+            public function unscopedTenantAccess(string $entry, string $table, string $verb): void
+            {
+                $this->told[] = "$entry|$table|$verb";
+            }
+        };
+        $broken = new class implements UnscopedTenantAccessListener {
+            public function unscopedTenantAccess(string $entry, string $table, string $verb): void
+            {
+                throw new \RuntimeException('metrics down');
+            }
+        };
+
+        $recorder = $this->recorder(listeners: [$broken, $listener]);
+        $recorder->observe($this->raw, 'UPDATE entries SET x = 1');
+        $recorder->observe($this->raw, 'UPDATE entries SET x = 1');
+
+        self::assertSame(['GET /api/public/forms/{id}|entries|update'], $told->getArrayCopy());
+    }
+
+    public function test_a_scoped_use_tells_no_listener_and_is_not_kept(): void
+    {
+        $told = new \ArrayObject();
+        $listener = new class ($told) implements UnscopedTenantAccessListener {
+            public function __construct(private \ArrayObject $told) {}
+
+            public function unscopedTenantAccess(string $entry, string $table, string $verb): void
+            {
+                $this->told[] = $table;
+            }
+        };
+        $recorder = $this->recorder(listeners: [$listener]);
+        $this->tenant->runAsSystem(fn () => $recorder->observe($this->raw, 'SELECT * FROM forms'));
+
+        self::assertSame([], $told->getArrayCopy());
+        self::assertSame([], $recorder->recorded());
     }
 }

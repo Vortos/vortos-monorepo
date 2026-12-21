@@ -50,6 +50,7 @@ enum FrameworkMetric: string
     case CacheOperationsTotal = 'cache_operations_total';
     case DbQueriesTotal = 'db_queries_total';
     case DbQueryDurationMs = 'db_query_duration_ms';
+    case TenancyUnscopedAccessTotal = 'tenancy_unscoped_access_total';
     case SecurityEventsTotal = 'security_events_total';
     case RateLimitAllowedTotal = 'rate_limit_allowed_total';
     case RateLimitBlockedTotal = 'rate_limit_blocked_total';

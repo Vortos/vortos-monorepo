@@ -72,6 +72,16 @@ final class PersistenceMetricsCompilerPass implements CompilerPassInterface
             $this->injectIntoDbal($container);
         }
 
+        // Tenant tables used with no tenant scope (vortos-persistence-dbal's recorder) are counted too.
+        if (interface_exists(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessListener::class)
+            && $container->hasDefinition(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessRecorder::class)) {
+            $container->register(UnscopedTenantAccessMetrics::class, UnscopedTenantAccessMetrics::class)
+                ->setArgument('$telemetry', new Reference(FrameworkTelemetry::class))
+                ->addTag(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessListener::TAG)
+                ->setShared(true)
+                ->setPublic(false);
+        }
+
         if ($hasOrm) {
             $this->injectIntoOrm($container);
         }

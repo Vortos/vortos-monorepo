@@ -122,4 +122,26 @@ final class PersistenceMetricsCompilerPassTest extends TestCase
 
         self::assertFalse($c->hasDefinition(PersistenceMetricsDecorator::class));
     }
+
+    public function test_counts_unscoped_tenant_access_when_the_recorder_is_installed(): void
+    {
+        $c = $this->container();
+        $c->register(Configuration::class, Configuration::class)->addMethodCall('setMiddlewares', [[]]);
+        $c->register(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessRecorder::class);
+
+        (new PersistenceMetricsCompilerPass())->process($c);
+
+        $listener = $c->getDefinition(\Vortos\Metrics\AutoInstrumentation\UnscopedTenantAccessMetrics::class);
+        self::assertTrue($listener->hasTag(\Vortos\PersistenceDbal\Tenant\UnscopedAccess\UnscopedTenantAccessListener::TAG));
+    }
+
+    public function test_no_unscoped_access_counter_without_the_recorder(): void
+    {
+        $c = $this->container();
+        $c->register(Configuration::class, Configuration::class)->addMethodCall('setMiddlewares', [[]]);
+
+        (new PersistenceMetricsCompilerPass())->process($c);
+
+        self::assertFalse($c->hasDefinition(\Vortos\Metrics\AutoInstrumentation\UnscopedTenantAccessMetrics::class));
+    }
 }

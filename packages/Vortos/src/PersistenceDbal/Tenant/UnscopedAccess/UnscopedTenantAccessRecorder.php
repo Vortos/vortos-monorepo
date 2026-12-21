@@ -21,6 +21,10 @@ use Vortos\Tenant\TenantContext;
  *
  * Off unless VORTOS_TENANCY_AUDIT_UNSCOPED is on. It never changes a query, and it never logs SQL text,
  * values or ids: only the table name, the statement verb and the entry point.
+ *
+ * Each finding is also handed to the tagged {@see UnscopedTenantAccessListener}s (the metrics package
+ * counts them, so an alert can fire), and kept in {@see recorded()} when it was reached through an entry
+ * point, so a test suite that drives real requests can fail on it before the code ships.
  */
 final class UnscopedTenantAccessRecorder
 {
@@ -33,12 +37,17 @@ final class UnscopedTenantAccessRecorder
 
     private bool $loading = false;
 
+    /** @var list<array{entry: string, table: string, verb: string}> */
+    private array $recorded = [];
+
     /** @param list<string> $tenantColumns columns that make a table a tenant table */
     public function __construct(
         private readonly ?TenantContext $tenantContext,
         private readonly LoggerInterface $logger,
         private readonly array $tenantColumns = ['organization_id', 'organisation_id', 'tenant_id', 'org_id'],
         private readonly bool $enabled = false,
+        /** @var iterable<UnscopedTenantAccessListener> */
+        private readonly iterable $listeners = [],
     ) {}
 
     public function enabled(): bool
@@ -83,7 +92,37 @@ final class UnscopedTenantAccessRecorder
                 'table'         => $table,
                 'verb'          => $verb,
             ]);
+
+            // Outside an entry point (application boot, a test's own fixtures) no caller is being served.
+            if ($this->entry !== 'unknown') {
+                $this->recorded[] = ['entry' => $this->entry, 'table' => $table, 'verb' => $verb];
+            }
+
+            foreach ($this->listeners as $listener) {
+                try {
+                    $listener->unscopedTenantAccess($this->entry, $table, $verb);
+                } catch (Throwable) {
+                    // Recording must never fail the statement it observes.
+                }
+            }
         }
+    }
+
+    /**
+     * What this process recorded through an entry point (an HTTP route or a console command), oldest first.
+     *
+     * @return list<array{entry: string, table: string, verb: string}>
+     */
+    public function recorded(): array
+    {
+        return $this->recorded;
+    }
+
+    /** Forgets what was recorded, so the next use is recorded (and told) again; for test suites. */
+    public function reset(): void
+    {
+        $this->recorded = [];
+        $this->seen = [];
     }
 
     /** One alternation of every tenant table, read once per process straight from the driver connection. */

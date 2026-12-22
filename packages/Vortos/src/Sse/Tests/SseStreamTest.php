@@ -40,4 +40,60 @@ final class SseStreamTest extends TestCase
             }
         };
     }
+
+    /**
+     * On connect every channel gets a ping, each naming its channel, so every listener refetches.
+     *
+     * Run in a child process and read from its real output: the stream ends every output buffer so
+     * frames reach the browser at once, which is exactly what an in-process capture cannot see past.
+     */
+    public function testWatchAllPingsEachChannelOnConnectNamingIt(): void
+    {
+        $autoload = dirname(__DIR__, 5) . '/vendor/autoload.php';
+        $script = <<<'PHP'
+            <?php
+            require $argv[1];
+            $signal = new class implements \Vortos\Sse\Contract\RealtimeSignalInterface {
+                public function signal(string $channel): void {}
+                public function version(string $channel): int { return 0; }
+            };
+            (new \Vortos\Sse\Http\SseStream($signal))->watchAll([
+                'notif:user:1' => static fn (): array => ['authzVersion' => 4],
+                'weighin:abc'  => static fn (): array => ['type' => 'sheet'],
+            ], lifetimeSeconds: 0, tickSeconds: 0)->sendContent();
+            PHP;
+
+        $file = tempnam(sys_get_temp_dir(), 'sse');
+        file_put_contents($file, $script);
+
+        try {
+            $body = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($file) . ' ' . escapeshellarg($autoload) . ' 2>&1');
+        } finally {
+            unlink($file);
+        }
+
+        $this->assertStringContainsString("event: ping\ndata: {\"channel\":\"notif:user:1\",\"authzVersion\":4}\n\n", $body);
+        $this->assertStringContainsString("event: ping\ndata: {\"channel\":\"weighin:abc\",\"type\":\"sheet\"}\n\n", $body);
+        $this->assertSame(2, substr_count($body, 'event: ping'));
+    }
+
+    public function testWatchAllRefusesAPayloadThatClaimsTheChannel(): void
+    {
+        $stream = new SseStream($this->stubSignal());
+        $response = $stream->watchAll(['a:1' => static fn (): array => ['channel' => 'b:2']], lifetimeSeconds: 0, tickSeconds: 0);
+
+        $this->expectException(\InvalidArgumentException::class);
+        ob_start();
+        try {
+            $response->sendContent();
+        } finally {
+            ob_end_clean();
+        }
+    }
+
+    public function testWatchAllNeedsAChannel(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        (new SseStream($this->stubSignal()))->watchAll([]);
+    }
 }

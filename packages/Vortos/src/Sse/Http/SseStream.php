@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Vortos\Sse\Http;
 
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Vortos\Sse\Contract\RealtimeChannelSet;
+use Vortos\Sse\Contract\RealtimeFrame;
 use Vortos\Sse\Contract\RealtimeSignalInterface;
 
 /**
- * Builds a bounded Server-Sent Events response that watches a realtime channel
- * and emits a `ping` (carrying a caller-provided payload) whenever the channel's
- * version changes, with heartbeats in between.
+ * Builds a bounded Server-Sent Events response that watches one or more realtime
+ * channels and emits a `ping` (a caller-provided payload, plus the channel) whenever
+ * a channel's version changes, with heartbeats in between.
  *
  * The connection is deliberately short-lived so no worker/thread is held
  * indefinitely — the browser's EventSource reconnects automatically. The ping is
@@ -37,7 +39,11 @@ final class SseStream
     ) {}
 
     /**
+     * One channel. Shorthand for watchAll() with a single entry.
+     *
      * @param callable():array<string,mixed> $payloadProvider  builds the data emitted on each ping
+     * @param int                            $lifetimeSeconds  how long to hold the connection open
+     * @param int                            $tickSeconds      how often to check the channel's version
      */
     public function watch(
         string $channel,
@@ -45,14 +51,35 @@ final class SseStream
         int $lifetimeSeconds = 30,
         int $tickSeconds = 3,
     ): StreamedResponse {
-        $signal = $this->signal;
+        return $this->watchAll([$channel => $payloadProvider], $lifetimeSeconds, $tickSeconds);
+    }
 
-        $response = new StreamedResponse(function () use ($signal, $channel, $payloadProvider, $lifetimeSeconds, $tickSeconds): void {
+    /**
+     * Several channels on one stream: the degraded path for a page that listens to more than one.
+     *
+     * On connect it sends one ping per channel (state is unknown, so every listener refetches), then a
+     * ping for each channel whose version moved since the last tick. Every ping carries `channel`, as
+     * the hub transport's frames do, so the client handles one shape either way.
+     *
+     * @param array<string, callable():array<string,mixed>> $providers channel => builds that channel's ping
+     */
+    public function watchAll(
+        array $providers,
+        int $lifetimeSeconds = 30,
+        int $tickSeconds = 3,
+    ): StreamedResponse {
+        $channels = RealtimeChannelSet::of(array_keys($providers));
+        $signal   = $this->signal;
+
+        $response = new StreamedResponse(function () use ($signal, $channels, $providers, $lifetimeSeconds, $tickSeconds): void {
             @ignore_user_abort(false);
             @set_time_limit($lifetimeSeconds + 5);
 
-            $lastVersion = $signal->version($channel);
-            echo self::formatEvent('ping', $payloadProvider());
+            $versions = [];
+            foreach ($channels as $channel) {
+                $versions[$channel] = $signal->version($channel);
+                echo self::formatEvent('ping', RealtimeFrame::of($channel, ($providers[$channel])()));
+            }
             self::flush();
 
             $deadline = time() + $lifetimeSeconds;
@@ -61,11 +88,17 @@ final class SseStream
                     return;
                 }
 
-                $version = $signal->version($channel);
-                if ($version !== $lastVersion) {
-                    $lastVersion = $version;
-                    echo self::formatEvent('ping', $payloadProvider());
-                } else {
+                $sent = false;
+                foreach ($channels as $channel) {
+                    $version = $signal->version($channel);
+                    if ($version !== $versions[$channel]) {
+                        $versions[$channel] = $version;
+                        echo self::formatEvent('ping', RealtimeFrame::of($channel, ($providers[$channel])()));
+                        $sent = true;
+                    }
+                }
+
+                if (!$sent) {
                     echo ": heartbeat\n\n";
                 }
                 self::flush();
@@ -85,9 +118,6 @@ final class SseStream
         return $response;
     }
 
-    /**
-     * @param array<string, mixed> $data
-     */
     public static function formatEvent(string $event, array $data): string
     {
         return 'event: ' . $event . "\n"

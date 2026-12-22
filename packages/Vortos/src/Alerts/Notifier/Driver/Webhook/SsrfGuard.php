@@ -54,8 +54,15 @@ final class SsrfGuard
             throw new SsrfViolationException("Webhook scheme '{$scheme}' is not allowed; only " . implode(', ', $allowedSchemes) . ' is permitted.');
         }
 
-        $host = $parts['host'];
-        foreach ($this->resolveIps($host) as $ip) {
+        // parse_url() keeps the brackets of an IPv6 literal ("[::1]"); the address is what is inside.
+        $host = preg_replace('/^\[(.*)\]$/', '$1', $parts['host']) ?? $parts['host'];
+        $ips = $this->resolveIps($host);
+        if ($ips === []) {
+            // Unknown is not safe: the client's own lookup a moment later may well succeed.
+            throw new SsrfViolationException("Webhook host '{$host}' does not resolve to any address.");
+        }
+
+        foreach ($ips as $ip) {
             if ($this->isDenied($ip)) {
                 throw new SsrfViolationException("Webhook host '{$host}' resolves to denied address '{$ip}'.");
             }

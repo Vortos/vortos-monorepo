@@ -29,6 +29,27 @@ final class SseStreamTest extends TestCase
         self::assertStringContainsString('no-cache', (string) $response->headers->get('Cache-Control'));
     }
 
+    /** The time limit belongs to the process, which goes on to other work once a stream is over. */
+    public function testAStreamPutsTheProcessTimeLimitBackEvenWhenItFails(): void
+    {
+        $before = ini_get('max_execution_time');
+        $response = (new SseStream($this->stubSignal()))->watch(
+            'user:1',
+            static fn (): array => throw new \RuntimeException('no payload, limit ' . ini_get('max_execution_time')),
+            lifetimeSeconds: 7,
+            tickSeconds: 0,
+        );
+
+        try {
+            $response->sendContent();
+            self::fail('The payload failure should reach the caller.');
+        } catch (\RuntimeException $e) {
+            self::assertSame('no payload, limit 12', $e->getMessage(), 'the stream had its own limit while it ran');
+        }
+
+        self::assertSame($before, ini_get('max_execution_time'));
+    }
+
     private function stubSignal(): RealtimeSignalInterface
     {
         return new class implements RealtimeSignalInterface {

@@ -77,48 +77,18 @@ final class SseStream
         $channels = RealtimeChannelSet::of(array_keys($providers));
         $signal   = $this->signal;
 
-        $response = new StreamedResponse(function () use ($signal, $channels, $providers, $lifetimeSeconds, $tickSeconds, $opening): void {
-            @ignore_user_abort(false);
+        $response = new StreamedResponse(static function () use ($signal, $channels, $providers, $lifetimeSeconds, $tickSeconds, $opening): void {
+            // Both are settings of the whole process, and a worker outlives this stream: put them back
+            // however it ends, or the limit cuts off whatever the process does next.
+            $timeLimit   = (int) ini_get('max_execution_time');
+            $ignoreAbort = ignore_user_abort(false);
             @set_time_limit($lifetimeSeconds + 5);
 
-            // What the hub path answers as JSON before the browser connects (which channel is which,
-            // say), sent first so a client reads one shape whichever path it got.
-            if ($opening !== null) {
-                echo self::formatEvent(self::OPENING_EVENT, $opening);
-            }
-
-            $versions = [];
-            foreach ($channels as $channel) {
-                $versions[$channel] = $signal->version($channel);
-                echo self::formatEvent('ping', RealtimeFrame::of($channel, ($providers[$channel])()));
-            }
-            self::flush();
-
-            $deadline = time() + $lifetimeSeconds;
-            while (time() < $deadline) {
-                if (connection_aborted()) {
-                    return;
-                }
-
-                $sent = false;
-                foreach ($channels as $channel) {
-                    $version = $signal->version($channel);
-                    if ($version !== $versions[$channel]) {
-                        $versions[$channel] = $version;
-                        echo self::formatEvent('ping', RealtimeFrame::of($channel, ($providers[$channel])()));
-                        $sent = true;
-                    }
-                }
-
-                if (!$sent) {
-                    echo ": heartbeat\n\n";
-                }
-                self::flush();
-
-                if ($tickSeconds <= 0) {
-                    break;
-                }
-                sleep($tickSeconds);
+            try {
+                self::stream($signal, $channels, $providers, $lifetimeSeconds, $tickSeconds, $opening);
+            } finally {
+                @set_time_limit($timeLimit);
+                ignore_user_abort((bool) $ignoreAbort);
             }
         });
 
@@ -130,6 +100,61 @@ final class SseStream
         return $response;
     }
 
+    /**
+     * @param list<string> $channels
+     * @param array<string, callable():array<string,mixed>> $providers
+     * @param array<string, mixed>|null $opening
+     */
+    private static function stream(
+        RealtimeSignalInterface $signal,
+        array $channels,
+        array $providers,
+        int $lifetimeSeconds,
+        int $tickSeconds,
+        ?array $opening,
+    ): void {
+        // What the hub path answers as JSON before the browser connects (which channel is which,
+        // say), sent first so a client reads one shape whichever path it got.
+        if ($opening !== null) {
+            echo self::formatEvent(self::OPENING_EVENT, $opening);
+        }
+
+        $versions = [];
+        foreach ($channels as $channel) {
+            $versions[$channel] = $signal->version($channel);
+            echo self::formatEvent('ping', RealtimeFrame::of($channel, ($providers[$channel])()));
+        }
+        self::flush();
+
+        $deadline = time() + $lifetimeSeconds;
+        while (time() < $deadline) {
+            if (connection_aborted()) {
+                return;
+            }
+
+            $sent = false;
+            foreach ($channels as $channel) {
+                $version = $signal->version($channel);
+                if ($version !== $versions[$channel]) {
+                    $versions[$channel] = $version;
+                    echo self::formatEvent('ping', RealtimeFrame::of($channel, ($providers[$channel])()));
+                    $sent = true;
+                }
+            }
+
+            if (!$sent) {
+                echo ": heartbeat\n\n";
+            }
+            self::flush();
+
+            if ($tickSeconds <= 0) {
+                break;
+            }
+            sleep($tickSeconds);
+        }
+    }
+
+    /** @param array<array-key, mixed> $data */
     public static function formatEvent(string $event, array $data): string
     {
         return 'event: ' . $event . "\n"

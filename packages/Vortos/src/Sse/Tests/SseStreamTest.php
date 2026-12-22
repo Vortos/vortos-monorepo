@@ -77,6 +77,35 @@ final class SseStreamTest extends TestCase
         $this->assertSame(2, substr_count($body, 'event: ping'));
     }
 
+    public function testWatchAllSendsTheOpeningFrameFirst(): void
+    {
+        $autoload = dirname(__DIR__, 5) . '/vendor/autoload.php';
+        $script = <<<'PHP'
+            <?php
+            require $argv[1];
+            $signal = new class implements \Vortos\Sse\Contract\RealtimeSignalInterface {
+                public function signal(string $channel): void {}
+                public function version(string $channel): int { return 0; }
+            };
+            (new \Vortos\Sse\Http\SseStream($signal))->watchAll([
+                'notif:user:1' => static fn (): array => ['authzVersion' => 4],
+                'weighin:abc'  => static fn (): array => ['type' => 'sheet'],
+            ], lifetimeSeconds: 0, tickSeconds: 0, opening: ['channels' => ['weigh-in:x' => 'weighin:abc']])->sendContent();
+            PHP;
+
+        $file = tempnam(sys_get_temp_dir(), 'sse');
+        file_put_contents($file, $script);
+
+        try {
+            $body = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($file) . ' ' . escapeshellarg($autoload) . ' 2>&1');
+        } finally {
+            unlink($file);
+        }
+
+        $this->assertStringStartsWith("event: opening\ndata: {\"channels\":{\"weigh-in:x\":\"weighin:abc\"}}\n\n", $body);
+        $this->assertSame(2, substr_count($body, 'event: ping'));
+    }
+
     public function testWatchAllRefusesAPayloadThatClaimsTheChannel(): void
     {
         $stream = new SseStream($this->stubSignal());

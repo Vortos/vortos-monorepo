@@ -34,6 +34,9 @@ use Vortos\Sse\Contract\RealtimeSignalInterface;
  */
 final class SseStream
 {
+    /** The event name of the optional first frame {@see watchAll()} sends. */
+    public const OPENING_EVENT = 'opening';
+
     public function __construct(
         private readonly RealtimeSignalInterface $signal,
     ) {}
@@ -62,18 +65,27 @@ final class SseStream
      * the hub transport's frames do, so the client handles one shape either way.
      *
      * @param array<string, callable():array<string,mixed>> $providers channel => builds that channel's ping
+     * @param array<string, mixed>|null $opening sent once, first, as an `opening` event: whatever the
+     *        hub path would have answered before the browser connected
      */
     public function watchAll(
         array $providers,
         int $lifetimeSeconds = 30,
         int $tickSeconds = 3,
+        ?array $opening = null,
     ): StreamedResponse {
         $channels = RealtimeChannelSet::of(array_keys($providers));
         $signal   = $this->signal;
 
-        $response = new StreamedResponse(function () use ($signal, $channels, $providers, $lifetimeSeconds, $tickSeconds): void {
+        $response = new StreamedResponse(function () use ($signal, $channels, $providers, $lifetimeSeconds, $tickSeconds, $opening): void {
             @ignore_user_abort(false);
             @set_time_limit($lifetimeSeconds + 5);
+
+            // What the hub path answers as JSON before the browser connects (which channel is which,
+            // say), sent first so a client reads one shape whichever path it got.
+            if ($opening !== null) {
+                echo self::formatEvent(self::OPENING_EVENT, $opening);
+            }
 
             $versions = [];
             foreach ($channels as $channel) {

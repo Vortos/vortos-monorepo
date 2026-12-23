@@ -128,11 +128,7 @@ final class PipelineBuilder
                 array_push($steps, ...$this->sbomSteps($definition, $name, $digestRef));
             }
 
-            $scan = ['image-ref' => $digestRef, 'format' => 'table', 'exit-code' => '1', 'severity' => 'HIGH,CRITICAL', 'ignore-unfixed' => 'true', 'cache-dir' => self::SCAN_CACHE_DIR];
-            if ($pinned->scanIgnoreFile !== null) {
-                $scan['trivyignores'] = $pinned->scanIgnoreFile;
-            }
-            $steps[] = new ActionStep('Scan image for vulnerabilities (CVE gate)', KnownActionFactory::trivyImageScan(), $scan);
+            $steps[] = $this->scanStep($definition, 'image', $digestRef, $pinned->scanIgnoreFile);
 
             $steps[] = new ActionStep('Install Cosign', KnownActionFactory::cosignInstaller());
             $steps[] = new CommandStep('Sign image (keyless, Sigstore)', sprintf('cosign sign --yes %s', $digestRef), id: 'sign');
@@ -471,18 +467,7 @@ final class PipelineBuilder
         // is what is inspected. `ignore-unfixed` keeps the gate actionable (only vulns with an
         // available fix block the release); flip it off to enforce a stricter posture.
         if ($definition->emitScanGate) {
-            $steps[] = new ActionStep(
-                'Scan image for vulnerabilities (CVE gate)',
-                KnownActionFactory::trivyImageScan(),
-                [
-                    'image-ref' => $digestRef,
-                    'format' => 'table',
-                    'exit-code' => '1',
-                    'severity' => 'HIGH,CRITICAL',
-                    'ignore-unfixed' => 'true',
-                    'cache-dir' => self::SCAN_CACHE_DIR,
-                ],
-            );
+            $steps[] = $this->scanStep($definition, 'image', $digestRef, null);
         }
 
         // F2 — keyless supply-chain signing: sign the image by digest with an ephemeral Sigstore/Fulcio
@@ -554,22 +539,7 @@ final class PipelineBuilder
             );
 
             if ($definition->emitScanGate) {
-                $opsScan = [
-                    'image-ref' => $opsDigestRef,
-                    'format' => 'table',
-                    'exit-code' => '1',
-                    'severity' => 'HIGH,CRITICAL',
-                    'ignore-unfixed' => 'true',
-                    'cache-dir' => self::SCAN_CACHE_DIR,
-                ];
-                if ($definition->opsScanIgnoreFile !== null) {
-                    $opsScan['trivyignores'] = $definition->opsScanIgnoreFile;
-                }
-                $steps[] = new ActionStep(
-                    'Scan deploy-ops image for vulnerabilities (CVE gate)',
-                    KnownActionFactory::trivyImageScan(),
-                    $opsScan,
-                );
+                $steps[] = $this->scanStep($definition, 'deploy-ops image', $opsDigestRef, $definition->opsScanIgnoreFile);
             }
 
             if ($definition->emitSign) {
@@ -630,18 +600,7 @@ final class PipelineBuilder
 
             // The definition refuses an auxiliary image without the scan gate and signing, so both are
             // unconditional here.
-            $auxScan = [
-                'image-ref' => $auxDigestRef,
-                'format' => 'table',
-                'exit-code' => '1',
-                'severity' => 'HIGH,CRITICAL',
-                'ignore-unfixed' => 'true',
-                'cache-dir' => self::SCAN_CACHE_DIR,
-            ];
-            if ($auxiliary->scanIgnoreFile !== null) {
-                $auxScan['trivyignores'] = $auxiliary->scanIgnoreFile;
-            }
-            $steps[] = new ActionStep(sprintf('Scan %s image for vulnerabilities (CVE gate)', $name), KnownActionFactory::trivyImageScan(), $auxScan);
+            $steps[] = $this->scanStep($definition, sprintf('%s image', $name), $auxDigestRef, $auxiliary->scanIgnoreFile);
 
             $steps[] = new CommandStep(sprintf('Sign %s image (keyless, Sigstore)', $name), sprintf('cosign sign --yes %s', $auxDigestRef), id: 'sign' . $output);
             $steps[] = new CommandStep(
@@ -782,6 +741,32 @@ final class PipelineBuilder
                 continueOnError: $definition->sbomContinueOnError,
             ),
         ];
+    }
+
+    /**
+     * The scanner pulls the image itself and, whatever machine it runs on, asks the registry for the
+     * linux/amd64 one unless told otherwise; an arm64 image then reads as missing.
+     */
+    private function scanStep(PipelineDefinition $definition, string $subject, string $digestRef, ?string $ignoreFile): ActionStep
+    {
+        $with = [
+            'image-ref' => $digestRef,
+            'format' => 'table',
+            'exit-code' => '1',
+            'severity' => 'HIGH,CRITICAL',
+            'ignore-unfixed' => 'true',
+            'cache-dir' => self::SCAN_CACHE_DIR,
+        ];
+        if ($ignoreFile !== null) {
+            $with['trivyignores'] = $ignoreFile;
+        }
+
+        return new ActionStep(
+            sprintf('Scan %s for vulnerabilities (CVE gate)', $subject),
+            KnownActionFactory::trivyImageScan(),
+            $with,
+            env: ['TRIVY_PLATFORM' => $definition->targetArch->value],
+        );
     }
 
     private function requireLoginProvider(string $providerKey): CiRegistryLoginProviderInterface

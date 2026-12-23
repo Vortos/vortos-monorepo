@@ -83,7 +83,7 @@ final class PipelineBuilderRunnerAndCacheTest extends TestCase
     }
 
     /** The scanner's default cache is inside the checkout, where the next build copies it into the image. */
-    public function test_no_scan_writes_into_the_build_context(): void
+    public function test_every_scan_names_the_platform_and_writes_outside_the_build_context(): void
     {
         $scans = array_filter(
             $this->stages(new RunnerVariables())['build']->steps,
@@ -93,6 +93,8 @@ final class PipelineBuilderRunnerAndCacheTest extends TestCase
         self::assertCount(3, $scans);
         foreach ($scans as $scan) {
             self::assertStringStartsWith('${{ runner.temp }}/', $scan->with['cache-dir'] ?? '', $scan->name);
+            // Without it the scanner asks for linux/amd64, wherever it runs, and does not find our image.
+            self::assertSame('linux/arm64', $scan->env['TRIVY_PLATFORM'] ?? null, $scan->name);
         }
     }
 

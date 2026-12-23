@@ -94,7 +94,7 @@ final class GitHubWorkflowMapper
     private function mapJob(Stage $stage): array
     {
         $job = [];
-        $job['runs-on'] = $stage->runner->label;
+        $job['runs-on'] = $stage->runner->runsOn();
 
         if ($stage->needs !== []) {
             $job['needs'] = $stage->needs;

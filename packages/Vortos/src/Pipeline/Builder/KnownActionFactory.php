@@ -58,10 +58,10 @@ final class KnownActionFactory
         return new PinnedAction('docker', 'build-push-action', '53b7df96c91f9c12dcc8a07bcb9ccacbed38856a', 'v7.3.0');
     }
 
-    public static function sbomAttest(): PinnedAction
+    public static function uploadArtifact(): PinnedAction
     {
-        // v0.24.0 (Node 24). Reverses the accidental downgrade to v0.20.7 by an earlier emitter bump.
-        return new PinnedAction('anchore', 'sbom-action', 'e22c389904149dbc22b58101806040fa8d37a610', 'v0.24.0');
+        // Node 24.
+        return new PinnedAction('actions', 'upload-artifact', 'cf430e030ddbb5b0abf93d22962f4752f3646cd9', 'v7.0.2');
     }
 
     public static function cosignInstaller(): PinnedAction
@@ -90,7 +90,7 @@ final class KnownActionFactory
             self::setupQemu(),
             self::dockerLogin(),
             self::buildPush(),
-            self::sbomAttest(),
+            self::uploadArtifact(),
             self::cosignInstaller(),
             self::trivyImageScan(),
         ];

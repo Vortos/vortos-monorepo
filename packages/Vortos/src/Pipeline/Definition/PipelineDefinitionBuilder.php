@@ -12,6 +12,7 @@ use Vortos\Pipeline\Model\AuxiliaryImage;
 use Vortos\Pipeline\Model\BuildMode;
 use Vortos\Pipeline\Model\HostSystemBind;
 use Vortos\Pipeline\Model\RootOfTrustEnvFile;
+use Vortos\Pipeline\Model\RunnerVariables;
 use Vortos\Pipeline\Model\SealedServiceEnv;
 use Vortos\Pipeline\Model\ServiceContainer;
 use Vortos\Pipeline\Model\SplitPackage;
@@ -37,6 +38,7 @@ final class PipelineDefinitionBuilder
     private ?string $imageRepository = null;
     private BuildMode $buildMode = BuildMode::Native;
     private ?string $nativeRunnerLabel = null;
+    private ?RunnerVariables $runnerVariables = null;
     private ?bool $oidc = null;
     private ?DeployPosture $posture = null;
     private ?string $baseImageDigest = null;
@@ -203,6 +205,15 @@ final class PipelineDefinitionBuilder
     {
         $clone = clone $this;
         $clone->buildMode = $mode;
+
+        return $clone;
+    }
+
+    /** Let repository variables move the checks, the build or the deploy to another runner, with no commit. */
+    public function runnerVariables(RunnerVariables $variables): self
+    {
+        $clone = clone $this;
+        $clone->runnerVariables = $variables;
 
         return $clone;
     }
@@ -780,6 +791,7 @@ final class PipelineDefinitionBuilder
             auxiliaryImages: $this->auxiliaryImages,
             pinnedImages: $this->pinnedImages,
             hostDeclarationCheck: $this->hostDeclarationCheck,
+            runnerVariables: $this->runnerVariables ?? new RunnerVariables(),
         );
     }
 }

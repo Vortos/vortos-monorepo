@@ -49,11 +49,11 @@ final class KnownActionFactoryBuildActionsTest extends TestCase
         $this->assertSame('53b7df96c91f9c12dcc8a07bcb9ccacbed38856a', $action->sha);
     }
 
-    public function test_sbom_attest_is_sha_pinned(): void
+    public function test_upload_artifact_is_sha_pinned(): void
     {
-        $action = KnownActionFactory::sbomAttest();
-        $this->assertSame('anchore', $action->owner);
-        $this->assertSame('sbom-action', $action->repo);
+        $action = KnownActionFactory::uploadArtifact();
+        $this->assertSame('actions', $action->owner);
+        $this->assertSame('upload-artifact', $action->repo);
         $this->assertMatchesRegularExpression('/^[0-9a-f]{40}$/', $action->sha);
     }
 
@@ -66,7 +66,7 @@ final class KnownActionFactoryBuildActionsTest extends TestCase
         $this->assertContains('setup-qemu-action', $repos);
         $this->assertContains('login-action', $repos);
         $this->assertContains('build-push-action', $repos);
-        $this->assertContains('sbom-action', $repos);
+        $this->assertContains('upload-artifact', $repos);
     }
 
     public function test_all_actions_are_40_hex_sha(): void

@@ -30,7 +30,7 @@ final class KnownActionFactoryTest extends TestCase
     public function test_all_returns_every_known_action(): void
     {
         // checkout, setup-php, setup-node, monorepo-split, buildx, qemu, docker-login, build-push,
-        // sbom-action, cosign-installer, trivy-action.
+        // upload-artifact, cosign-installer, trivy-action.
         $this->assertCount(11, KnownActionFactory::all());
     }
 
@@ -71,18 +71,6 @@ final class KnownActionFactoryTest extends TestCase
         $action = KnownActionFactory::monorepoSplit();
         $this->assertSame('danharrin', $action->owner);
         $this->assertSame('monorepo-split-github-action', $action->repo);
-    }
-
-    public function test_sbom_action_is_not_downgraded_below_v0_24(): void
-    {
-        // R7-5: reverses the accidental downgrade to v0.20.7 by an earlier emitter bump.
-        $action = KnownActionFactory::sbomAttest();
-        $this->assertSame('anchore', $action->owner);
-        $this->assertSame('sbom-action', $action->repo);
-        $this->assertTrue(
-            version_compare(ltrim($action->versionComment, 'v'), '0.24.0', '>='),
-            'sbom-action must be pinned at v0.24.0 or newer, got ' . $action->versionComment,
-        );
     }
 
     public function test_docker_actions_are_pinned_to_node24_majors(): void

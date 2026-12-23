@@ -178,7 +178,7 @@ final class BuildStageContractTest extends TestCase
         $hasSbom = false;
         $hasProvenance = false;
         foreach ($buildSteps as $step) {
-            if (isset($step['uses']) && str_contains($step['uses']->value, 'sbom-action')) {
+            if (isset($step['uses']) && str_contains($step['uses']->value, 'upload-artifact')) {
                 $hasSbom = true;
             }
             if (isset($step['with']['provenance']) && $step['with']['provenance'] === 'true') {

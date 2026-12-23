@@ -43,7 +43,7 @@ final class PipelineBuilderPinnedImageTest extends TestCase
         self::assertSame('docker/postgres/Dockerfile', $build->with['file'] ?? null);
         self::assertSame('type=gha,scope=pinned-postgres', $build->with['cache-from'] ?? null);
         self::assertNotNull($this->commandStep($stage, 'Verify architecture'));
-        self::assertNotNull($this->actionStep($stage, 'Generate SBOM'));
+        self::assertNotNull($this->actionStep($stage, 'Keep postgres image SBOM'));
         $scan = $this->actionStep($stage, 'Scan image for vulnerabilities (CVE gate)');
         self::assertSame('1', $scan?->with['exit-code'] ?? null);
         self::assertSame('docker/postgres/.trivyignore', $scan?->with['trivyignores'] ?? null);

@@ -12,6 +12,7 @@ use Vortos\Pipeline\Model\AuxiliaryImage;
 use Vortos\Pipeline\Model\BuildMode;
 use Vortos\Pipeline\Model\HostSystemBind;
 use Vortos\Pipeline\Model\RootOfTrustEnvFile;
+use Vortos\Pipeline\Model\RunnerVariables;
 use Vortos\Pipeline\Model\SealedServiceEnv;
 use Vortos\Pipeline\Model\ServiceContainer;
 use Vortos\Pipeline\Model\SplitPackage;
@@ -256,6 +257,8 @@ final readonly class PipelineDefinition
         // a warning on drift — never a failure: the host is not this release's to change, and a gate on it
         // would only teach people to skip it. Applying the declaration is an operator's reviewed step.
         public ?\Vortos\Pipeline\Model\ProjectPath $hostDeclarationCheck = null,
+        /** Repository variables that may move the checks, the build or the deploy to another runner. */
+        public RunnerVariables $runnerVariables = new RunnerVariables(),
     ) {
         if ($emitter === '') {
             throw new \InvalidArgumentException('Pipeline emitter must be non-empty.');
@@ -673,6 +676,10 @@ final readonly class PipelineDefinition
 
         if ($this->nativeRunnerLabel !== null) {
             $data['native_runner_label'] = $this->nativeRunnerLabel;
+        }
+
+        if ($this->runnerVariables->toArray() !== []) {
+            $data['runner_variables'] = $this->runnerVariables->toArray();
         }
 
         if ($this->nodeVersion !== null) {

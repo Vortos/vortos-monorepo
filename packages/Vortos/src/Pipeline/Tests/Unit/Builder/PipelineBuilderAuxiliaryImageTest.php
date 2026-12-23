@@ -54,7 +54,7 @@ final class PipelineBuilderAuxiliaryImageTest extends TestCase
         self::assertSame('1', $scan->with['exit-code'] ?? null);
         self::assertSame(self::REPO . '@${{ steps.buildauxbackup.outputs.digest }}', $scan->with['image-ref'] ?? null);
         self::assertSame('docker/backup/.trivyignore', $scan->with['trivyignores'] ?? null);
-        self::assertNotNull($this->actionStep($build, 'Generate backup image SBOM'));
+        self::assertNotNull($this->actionStep($build, 'Keep backup image SBOM'));
         self::assertNotNull($this->commandStep($build, 'Sign backup image (keyless, Sigstore)'));
         self::assertStringContainsString('cosign verify', (string) $this->commandStep($build, 'Verify backup image signature')?->run);
     }

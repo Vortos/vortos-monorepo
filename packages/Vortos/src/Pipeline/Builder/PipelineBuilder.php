@@ -18,6 +18,7 @@ use Vortos\Pipeline\Model\PermissionScope;
 use Vortos\Pipeline\Model\Permissions;
 use Vortos\Pipeline\Model\Pipeline;
 use Vortos\Pipeline\Model\RunnerSpec;
+use Vortos\Release\Manifest\Arch;
 use Vortos\Pipeline\Model\SplitPackage;
 use Vortos\Pipeline\Model\Stage;
 use Vortos\Pipeline\Model\StageCatalog;
@@ -31,6 +32,12 @@ use Vortos\Pipeline\Registry\RegistryLoginContext;
 
 final class PipelineBuilder
 {
+    /**
+     * Where the CVE scanner keeps its databases and pulled layers: outside the checkout. Its default is inside,
+     * and the next image build then sends gigabytes of them as its context and copies them into the image.
+     */
+    private const SCAN_CACHE_DIR = '${{ runner.temp }}/trivy';
+
     private readonly BaseImageDigestResolverInterface $baseImageDigestResolver;
 
     public function __construct(
@@ -79,13 +86,7 @@ final class PipelineBuilder
         $oidcIssuer = 'https://token.actions.githubusercontent.com';
         $archScript = new ArchAssertionScript();
 
-        $runner = $definition->buildMode === BuildMode::Native
-            ? new RunnerSpec(
-                label: $definition->nativeRunnerLabel
-                    ?? throw new \LogicException('Native pinned image build reached without a runner label.'),
-                archHint: $definition->targetArch->value,
-            )
-            : new RunnerSpec(label: 'ubuntu-latest');
+        $runner = $this->imageRunner($definition);
 
         $permissions = (new Permissions([new Permission(PermissionScope::Contents, PermissionAccess::Read)]))
             ->merge($loginProvider->requiredPermissions())
@@ -96,11 +97,8 @@ final class PipelineBuilder
             $name = $pinned->name->value;
             $steps = [
                 new ActionStep('Checkout', KnownActionFactory::checkout()),
-                new ActionStep('Set up Docker Buildx', KnownActionFactory::setupBuildx()),
+                ...$this->builderSteps($definition),
             ];
-            if ($definition->buildMode === BuildMode::BuildxQemu) {
-                $steps[] = new ActionStep('Set up QEMU', KnownActionFactory::setupQemu());
-            }
             $steps[] = $loginProvider->loginStep(new RegistryLoginContext($definition));
 
             $with = [
@@ -119,7 +117,7 @@ final class PipelineBuilder
             ];
             if ($definition->buildCache) {
                 $with['cache-from'] = sprintf('type=gha,scope=pinned-%s', $name);
-                $with['cache-to'] = sprintf('type=gha,scope=pinned-%s,mode=max', $name);
+                $with['cache-to'] = $this->cacheTo($definition, sprintf('type=gha,scope=pinned-%s,mode=max', $name));
             }
             $steps[] = new ActionStep('Build and push', KnownActionFactory::buildPush(), $with, id: 'build');
 
@@ -127,15 +125,10 @@ final class PipelineBuilder
             $steps[] = new CommandStep('Verify architecture', $archScript->generate($digestRef, $definition->targetArch), id: 'archcheck');
 
             if ($definition->emitSbom) {
-                $steps[] = new ActionStep(
-                    'Generate SBOM',
-                    KnownActionFactory::sbomAttest(),
-                    ['image' => $digestRef, 'format' => 'spdx-json'],
-                    continueOnError: $definition->sbomContinueOnError,
-                );
+                array_push($steps, ...$this->sbomSteps($definition, $name, $digestRef));
             }
 
-            $scan = ['image-ref' => $digestRef, 'format' => 'table', 'exit-code' => '1', 'severity' => 'HIGH,CRITICAL', 'ignore-unfixed' => 'true'];
+            $scan = ['image-ref' => $digestRef, 'format' => 'table', 'exit-code' => '1', 'severity' => 'HIGH,CRITICAL', 'ignore-unfixed' => 'true', 'cache-dir' => self::SCAN_CACHE_DIR];
             if ($pinned->scanIgnoreFile !== null) {
                 $scan['trivyignores'] = $pinned->scanIgnoreFile;
             }
@@ -260,7 +253,7 @@ final class PipelineBuilder
             displayName: 'Tests',
             kind: StageKind::Test,
             steps: $steps,
-            runner: new RunnerSpec(),
+            runner: new RunnerSpec(overrideVariable: $definition->runnerVariables->checks),
             permissions: Permissions::readOnly(),
             timeoutMinutes: $definition->defaultTimeoutMinutes,
             services: $definition->testServiceContainers,
@@ -289,7 +282,7 @@ final class PipelineBuilder
                 )),
             ],
             needs: ['tests'],
-            runner: new RunnerSpec(),
+            runner: new RunnerSpec(overrideVariable: $definition->runnerVariables->checks),
             permissions: Permissions::readOnly(),
             timeoutMinutes: $definition->defaultTimeoutMinutes,
         );
@@ -317,7 +310,7 @@ final class PipelineBuilder
                 )),
             ],
             needs: ['tests'],
-            runner: new RunnerSpec(),
+            runner: new RunnerSpec(overrideVariable: $definition->runnerVariables->checks),
             permissions: Permissions::readOnly(),
             timeoutMinutes: $definition->defaultTimeoutMinutes,
         );
@@ -382,11 +375,7 @@ final class PipelineBuilder
 
         $steps[] = new ActionStep('Checkout', KnownActionFactory::checkout());
 
-        $steps[] = new ActionStep('Set up Docker Buildx', KnownActionFactory::setupBuildx());
-
-        if ($definition->buildMode === BuildMode::BuildxQemu) {
-            $steps[] = new ActionStep('Set up QEMU', KnownActionFactory::setupQemu());
-        }
+        array_push($steps, ...$this->builderSteps($definition));
 
         $steps[] = $loginProvider->loginStep($loginContext);
 
@@ -450,7 +439,7 @@ final class PipelineBuilder
             // layers (custom runtime binary, PECL extensions) survive between runs and only the
             // dependency/source layers rebuild.
             $buildWith['cache-from'] = 'type=gha';
-            $buildWith['cache-to'] = 'type=gha,mode=max';
+            $buildWith['cache-to'] = $this->cacheTo($definition, 'type=gha,mode=max');
         }
 
         $steps[] = new ActionStep(
@@ -474,12 +463,7 @@ final class PipelineBuilder
         );
 
         if ($definition->emitSbom) {
-            $steps[] = new ActionStep(
-                'Generate SBOM',
-                KnownActionFactory::sbomAttest(),
-                ['image' => $digestRef, 'format' => 'spdx-json'],
-                continueOnError: $definition->sbomContinueOnError,
-            );
+            array_push($steps, ...$this->sbomSteps($definition, 'app', $digestRef));
         }
 
         // G2 — CVE scan gate: fail the build (exit-code 1) if the freshly pushed image carries a
@@ -496,6 +480,7 @@ final class PipelineBuilder
                     'exit-code' => '1',
                     'severity' => 'HIGH,CRITICAL',
                     'ignore-unfixed' => 'true',
+                    'cache-dir' => self::SCAN_CACHE_DIR,
                 ],
             );
         }
@@ -550,6 +535,13 @@ final class PipelineBuilder
             // attaching them doubles the attestation surface for no consumer.
             $opsWith['sbom'] = 'false';
             $opsWith['provenance'] = 'false';
+            if ($definition->buildCache) {
+                // Its own scope, for the reason the auxiliary images have theirs: both builds writing the default
+                // one means each run keeps only the last writer's index, so the stages the other build needs are
+                // rebuilt every time. It still reads the serving scope, whose layers it is built on.
+                $opsWith['cache-from'] = "type=gha\ntype=gha,scope=ops";
+                $opsWith['cache-to'] = $this->cacheTo($definition, 'type=gha,scope=ops,mode=max');
+            }
 
             $steps[] = new ActionStep('Build and push deploy-ops image', KnownActionFactory::buildPush(), $opsWith, id: 'buildops');
 
@@ -568,6 +560,7 @@ final class PipelineBuilder
                     'exit-code' => '1',
                     'severity' => 'HIGH,CRITICAL',
                     'ignore-unfixed' => 'true',
+                    'cache-dir' => self::SCAN_CACHE_DIR,
                 ];
                 if ($definition->opsScanIgnoreFile !== null) {
                     $opsScan['trivyignores'] = $definition->opsScanIgnoreFile;
@@ -618,7 +611,7 @@ final class PipelineBuilder
                 // scope replaces that scope's index on every run, so the serving build would miss its cache
                 // (the custom runtime binary and PECL extensions) and recompile for minutes each deploy.
                 $auxWith['cache-from'] = sprintf('type=gha,scope=aux-%s', $name);
-                $auxWith['cache-to'] = sprintf('type=gha,scope=aux-%s,mode=max', $name);
+                $auxWith['cache-to'] = $this->cacheTo($definition, sprintf('type=gha,scope=aux-%s,mode=max', $name));
             }
 
             $steps[] = new ActionStep(sprintf('Build and push %s image', $name), KnownActionFactory::buildPush(), $auxWith, id: 'build' . $output);
@@ -632,12 +625,7 @@ final class PipelineBuilder
             $auxiliaryOutputs[$output] = sprintf('${{ steps.%s.outputs.digest }}', $output);
 
             if ($definition->emitSbom) {
-                $steps[] = new ActionStep(
-                    sprintf('Generate %s image SBOM', $name),
-                    KnownActionFactory::sbomAttest(),
-                    ['image' => $auxDigestRef, 'format' => 'spdx-json'],
-                    continueOnError: $definition->sbomContinueOnError,
-                );
+                array_push($steps, ...$this->sbomSteps($definition, $name, $auxDigestRef));
             }
 
             // The definition refuses an auxiliary image without the scan gate and signing, so both are
@@ -648,6 +636,7 @@ final class PipelineBuilder
                 'exit-code' => '1',
                 'severity' => 'HIGH,CRITICAL',
                 'ignore-unfixed' => 'true',
+                'cache-dir' => self::SCAN_CACHE_DIR,
             ];
             if ($auxiliary->scanIgnoreFile !== null) {
                 $auxScan['trivyignores'] = $auxiliary->scanIgnoreFile;
@@ -674,15 +663,7 @@ final class PipelineBuilder
         );
         $steps[] = $semverTagStep;
 
-        $runner = $definition->buildMode === BuildMode::Native
-            // Guaranteed non-null by PipelineDefinition's constructor invariant (native build stage
-            // ⇒ explicit runner label); the throw only guards against an unexpected refactor.
-            ? new RunnerSpec(
-                label: $definition->nativeRunnerLabel
-                    ?? throw new \LogicException('Native build stage reached without a runner label.'),
-                archHint: $archValue,
-            )
-            : new RunnerSpec(label: 'ubuntu-latest');
+        $runner = $this->imageRunner($definition);
 
         $basePermissions = new Permissions([
             new Permission(PermissionScope::Contents, PermissionAccess::Read),
@@ -714,6 +695,93 @@ final class PipelineBuilder
             ],
             condition: $this->pushToDeploymentBranchCondition($definition) . " || github.ref_type == 'tag'",
         );
+    }
+
+    private function imageRunner(PipelineDefinition $definition): RunnerSpec
+    {
+        $override = $definition->runnerVariables->build;
+
+        return $definition->buildMode === BuildMode::Native
+            // Guaranteed non-null by PipelineDefinition's constructor invariant (native build stage
+            // ⇒ explicit runner label); the throw only guards against an unexpected refactor.
+            ? new RunnerSpec(
+                label: $definition->nativeRunnerLabel
+                    ?? throw new \LogicException('Native image build reached without a runner label.'),
+                archHint: $definition->targetArch->value,
+                overrideVariable: $override,
+            )
+            : new RunnerSpec(label: 'ubuntu-latest', overrideVariable: $override);
+    }
+
+    /** @return list<ActionStep> */
+    private function builderSteps(PipelineDefinition $definition): array
+    {
+        $movable = $definition->runnerVariables->build !== null;
+
+        // A runner of the app's own keeps the builder's state between runs (its layer cache); on a hosted
+        // runner there is nothing to keep and both inputs are harmless.
+        $steps = [new ActionStep(
+            'Set up Docker Buildx',
+            KnownActionFactory::setupBuildx(),
+            $movable ? ['name' => 'pipeline', 'keep-state' => 'true'] : [],
+        )];
+
+        if ($definition->buildMode === BuildMode::BuildxQemu) {
+            $steps[] = new ActionStep('Set up QEMU', KnownActionFactory::setupQemu());
+        } elseif ($movable) {
+            // Moved to a runner of another architecture, a native build has to emulate its target.
+            $steps[] = new ActionStep(
+                'Set up QEMU',
+                KnownActionFactory::setupQemu(),
+                condition: sprintf("runner.arch != '%s'", $definition->targetArch === Arch::Arm64 ? 'ARM64' : 'X64'),
+            );
+        }
+
+        return $steps;
+    }
+
+    /**
+     * Only hosted runners write the shared cache. A runner of the app's own keeps its layers in the builder,
+     * and uploading gigabytes of them over its own connection would take longer than the build.
+     */
+    private function cacheTo(PipelineDefinition $definition, string $destination): string
+    {
+        return $definition->runnerVariables->build === null
+            ? $destination
+            : sprintf("\${{ runner.environment == 'github-hosted' && '%s' || '' }}", $destination);
+    }
+
+    /**
+     * Keep the SBOM BuildKit attached to the image as a file of the run. It is read back from the registry by
+     * digest, so what is kept is the inventory that ships with the image, not a second scan of it: scanning
+     * again pulled every image back and catalogued it for a minute each. An image without one fails here.
+     *
+     * @return list<ActionStep|CommandStep>
+     */
+    private function sbomSteps(PipelineDefinition $definition, string $name, string $digestRef): array
+    {
+        return [
+            new CommandStep(
+                sprintf('Read %s image SBOM', $name),
+                implode("\n", [
+                    'set -euo pipefail',
+                    sprintf('SBOM="$RUNNER_TEMP/sbom-%s.spdx.json"', $name),
+                    sprintf("docker buildx imagetools inspect %s --format '{{json .SBOM.SPDX}}' > \"\$SBOM\"", $digestRef),
+                    'jq -e \'(.spdxVersion | startswith("SPDX-")) and (.packages | length > 0)\' "$SBOM" > /dev/null \\',
+                    sprintf('  || { echo "::error::The %s image carries no SBOM."; exit 1; }', $name),
+                ]),
+            ),
+            new ActionStep(
+                sprintf('Keep %s image SBOM', $name),
+                KnownActionFactory::uploadArtifact(),
+                [
+                    'name' => sprintf('sbom-%s.spdx.json', $name),
+                    'path' => sprintf('${{ runner.temp }}/sbom-%s.spdx.json', $name),
+                    'if-no-files-found' => 'error',
+                ],
+                continueOnError: $definition->sbomContinueOnError,
+            ),
+        ];
     }
 
     private function requireLoginProvider(string $providerKey): CiRegistryLoginProviderInterface
@@ -849,7 +917,7 @@ final class PipelineBuilder
             steps: $steps,
             needs: [...$this->qualityStageIds($definition), 'build'],
             // The runner only runs an ssh client; it never `docker run`s the arm64 image (B9).
-            runner: new RunnerSpec(),
+            runner: new RunnerSpec(overrideVariable: $definition->runnerVariables->deploy),
             permissions: $this->deployPermissions($definition),
             environment: '${{ matrix.environment }}',
             timeoutMinutes: $definition->defaultTimeoutMinutes,

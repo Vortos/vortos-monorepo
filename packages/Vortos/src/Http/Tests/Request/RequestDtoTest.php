@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Vortos\Http\Tests\Request;
 
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Vortos\Http\Request;
 use Symfony\Component\Validator\Constraints as Assert;
@@ -31,6 +32,29 @@ final class RegisterUserRequestFixture extends RequestDto
     public bool $newsletter = false;
 
     public array $tags = [];
+}
+
+enum SizeFixture: string
+{
+    case Small = 'small';
+}
+
+enum RankFixture: int
+{
+    case First = 1;
+}
+
+final class RequiredFieldsFixture extends RequestDto
+{
+    public function __construct(
+        public readonly string $name,
+        public readonly array $seats,
+        public readonly int $revision = 0,
+        public readonly ?string $note = 'none',
+        public readonly SizeFixture $size = SizeFixture::Small,
+        public readonly RankFixture $rank = RankFixture::First,
+        public readonly ?\DateTimeImmutable $on = null,
+    ) {}
 }
 
 final class RequestDtoTest extends TestCase
@@ -203,5 +227,38 @@ final class RequestDtoTest extends TestCase
         $request = Request::create('/test', 'GET', ['email' => 'a@b.com', 'name' => 'Alice', 'age' => '30']);
         $dto = RegisterUserRequestFixture::fromRequest($request, $this->validator);
         $this->assertSame('a@b.com', $dto->email);
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, string}> */
+    public static function valuesOfTheWrongKind(): iterable
+    {
+        yield 'null for a required string' => [['name' => null], 'name'];
+        yield 'null for a required array' => [['seats' => null], 'seats'];
+        yield 'null for one with a default' => [['revision' => null], 'revision'];
+        yield 'null for an enum' => [['size' => null], 'size'];
+        yield 'a list for an enum' => [['size' => ['small']], 'size'];
+        yield 'a word for a number enum' => [['rank' => 'first'], 'rank'];
+        yield 'a number for a word enum' => [['size' => 3], 'size'];
+        yield 'words for a date' => [['on' => 'next to never'], 'on'];
+    }
+
+    /** @param array<string, mixed> $sent */
+    #[DataProvider('valuesOfTheWrongKind')]
+    public function test_a_value_of_the_wrong_kind_is_a_violation_of_its_field(array $sent, string $field): void
+    {
+        try {
+            RequiredFieldsFixture::fromRequest($this->jsonRequest($sent + ['name' => 'Alice', 'seats' => ['A1']]), $this->validator);
+            $this->fail('It was accepted.');
+        } catch (ValidationException $e) {
+            $this->assertSame([$field], array_keys($e->getViolationMap()));
+        }
+    }
+
+    public function test_null_is_kept_where_the_field_allows_it(): void
+    {
+        $dto = RequiredFieldsFixture::fromRequest($this->jsonRequest(['name' => 'Alice', 'seats' => [], 'note' => null, 'rank' => '1']), $this->validator);
+
+        $this->assertNull($dto->note);
+        $this->assertSame(RankFixture::First, $dto->rank);
     }
 }

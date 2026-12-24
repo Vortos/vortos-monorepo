@@ -251,7 +251,11 @@ abstract class RequestDto
         }
 
         if ($value === null) {
-            return $type->allowsNull() ? null : $value;
+            if ($type->allowsNull()) {
+                return null;
+            }
+            // An explicit null is no more a value than an absent key; passed on, it is a TypeError and a 500.
+            throw static::makeViolation($path, 'This field is required.');
         }
 
         $typeName = $type->getName();
@@ -266,7 +270,11 @@ abstract class RequestDto
 
         // BackedEnum
         if (is_subclass_of($typeName, BackedEnum::class)) {
-            $enum = $typeName::tryFrom($value);
+            // tryFrom() is a TypeError for a value of another type than the enum's own.
+            $value = (string) (new \ReflectionEnum($typeName))->getBackingType() === 'int'
+                ? static::coerceInt($value, $path)
+                : static::coerceString($value, $path);
+            $enum  = $typeName::tryFrom($value);
             if ($enum === null) {
                 throw static::makeViolation($path, sprintf('Invalid value "%s" for enum %s.', $value, $typeName));
             }
@@ -280,7 +288,11 @@ abstract class RequestDto
             }
             $date = DateTimeImmutable::createFromFormat(DateTimeInterface::ATOM, $value);
             if ($date === false) {
-                $date = new DateTimeImmutable($value);
+                try {
+                    $date = new DateTimeImmutable($value);
+                } catch (\Exception) {
+                    throw static::makeViolation($path, 'Expected an ISO 8601 date string.');
+                }
             }
             return $date;
         }

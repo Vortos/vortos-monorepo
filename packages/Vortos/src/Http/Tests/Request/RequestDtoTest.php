@@ -261,6 +261,9 @@ final class RequestDtoTest extends TestCase
         yield 'a NUL byte in a string' => [['name' => "Al\0ice"], 'name'];
         yield 'a NUL byte inside a list' => [['seats' => [['row' => "A\0"]]], 'seats'];
         yield 'a NUL byte in a date' => [['on' => "2026-01-01\0"], 'on'];
+        yield 'a fraction for a whole number' => [['revision' => 5.5], 'revision'];
+        yield 'a fraction in text for a whole number' => [['revision' => '5.5'], 'revision'];
+        yield 'a fraction for a number enum' => [['rank' => 1.5], 'rank'];
         yield 'a number too large to be one' => [['revision' => 1e30], 'revision'];
         yield 'digits too many to be a number' => [['revision' => '99999999999999999999'], 'revision'];
     }
@@ -326,7 +329,7 @@ final class RequestDtoTest extends TestCase
 
     public function test_the_whole_range_of_whole_numbers_is_kept(): void
     {
-        foreach ([PHP_INT_MAX, PHP_INT_MIN, (string) PHP_INT_MAX, 0, '-7', ' 12 '] as $number) {
+        foreach ([PHP_INT_MAX, PHP_INT_MIN, (string) PHP_INT_MAX, 0, '-7', ' 12 ', 5.0, '5.0', '1e3'] as $number) {
             $dto = RequiredFieldsFixture::fromRequest($this->jsonRequest(['name' => 'Alice', 'seats' => [], 'revision' => $number]), $this->validator);
             $this->assertSame((int) $number, $dto->revision);
         }

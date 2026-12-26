@@ -396,15 +396,19 @@ abstract class RequestDto
     private static function coerceInt(mixed $value, string $prop): int
     {
         if (!is_scalar($value) || is_bool($value)) {
-            throw self::makeViolation($prop, 'This value must be an integer.');
+            throw self::makeViolation($prop, 'This value must be a whole number.');
         }
         if (is_string($value) && !is_numeric($value)) {
-            throw self::makeViolation($prop, 'This value must be numeric to convert to integer.');
+            throw self::makeViolation($prop, 'This value must be a whole number.');
         }
         $number = is_string($value) ? $value + 0 : $value;
         // Outside this range the cast is not the number that was sent.
         if (is_float($number) && !($number >= PHP_INT_MIN && $number < -(float) PHP_INT_MIN)) {
             throw self::makeViolation($prop, 'This number is out of range.');
+        }
+        // 5.0 is five; 5.5 cut to five would be saved as something nobody sent.
+        if (is_float($number) && floor($number) !== $number) {
+            throw self::makeViolation($prop, 'This value must be a whole number.');
         }
         return intval($number);
     }
@@ -412,10 +416,10 @@ abstract class RequestDto
     private static function coerceFloat(mixed $value, string $prop): float
     {
         if (!is_scalar($value) || is_bool($value)) {
-            throw self::makeViolation($prop, 'This value must be a float.');
+            throw self::makeViolation($prop, 'This value must be a number.');
         }
         if (is_string($value) && !is_numeric($value)) {
-            throw self::makeViolation($prop, 'This value must be numeric to convert to float.');
+            throw self::makeViolation($prop, 'This value must be a number.');
         }
         $number = floatval($value);
         if (!is_finite($number)) {

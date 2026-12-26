@@ -8,7 +8,6 @@ use Attribute;
 use BackedEnum;
 use DateTimeImmutable;
 use DateTimeInterface;
-use InvalidArgumentException;
 use ReflectionClass;
 use ReflectionNamedType;
 use ReflectionParameter;
@@ -19,6 +18,7 @@ use Symfony\Component\Validator\ConstraintViolation;
 use Symfony\Component\Validator\ConstraintViolationList;
 use Vortos\Cqrs\Validation\ValidationException;
 use Vortos\Cqrs\Validation\VortosValidator;
+use Vortos\Http\Exception\BadRequestException;
 
 /**
  * Marks a public array property as a typed collection of a specific class.
@@ -58,6 +58,11 @@ final class CastArray
  *   - Typed arrays: #[CastArray(SomeDto::class)]
  *   - Union types: null-safe, coerces first non-null named type
  *
+ * ## Refusals
+ *   What a client sent is the client's mistake, never a 500: a body that is not JSON is a 400, and every
+ *   value that is missing or of the wrong kind is reported together in one 422, each under its own path
+ *   ("target.round", "lines[2].quantity"), the paths symfony/validator uses.
+ *
  * ## Reflection cost
  *   Runs once per request per DTO type — acceptable.
  *   No caching needed at this layer; container handles request lifecycle.
@@ -67,8 +72,8 @@ abstract class RequestDto
     /**
      * Entry point. Hydrates, coerces, and validates a DTO from the request.
      *
-     * @throws ValidationException      on constraint violations or coercion errors
-     * @throws InvalidArgumentException on malformed JSON body
+     * @throws ValidationException on constraint violations or coercion errors
+     * @throws BadRequestException on malformed JSON body
      */
     final public static function fromRequest(Request $request, VortosValidator $validator): static
     {
@@ -84,8 +89,10 @@ abstract class RequestDto
      * Useful for nested DTO hydration and testing.
      *
      * Not public API — internal use and subclass recursion only.
+     *
+     * @param string $path where this object sits in the request, '' for the request itself
      */
-    protected static function instantiate(array $data): static
+    protected static function instantiate(array $data, string $path = ''): static
     {
         $reflection  = new ReflectionClass(static::class);
         $constructor = $reflection->getConstructor();
@@ -93,32 +100,34 @@ abstract class RequestDto
 
         // Phase 1: constructor params (handles readonly promoted properties)
         $args      = [];
-        $missing   = new ConstraintViolationList();
+        $refused   = new ConstraintViolationList();
         if ($constructor !== null) {
             foreach ($constructor->getParameters() as $param) {
                 $name  = $param->getName();
-                $found = static::findValue($name, $data);
+                $found = self::findValue($name, $data);
 
                 if ($found !== null) {
                     [$value] = $found;
-                    $args[$name] = static::coerceParam($value, $param, $name);
+                    try {
+                        $args[$name] = self::coerceParam($value, $param, self::pathOf($path, $name));
+                    } catch (ValidationException $e) {
+                        $refused->addAll($e->getViolations());
+                    }
                 } elseif ($param->isDefaultValueAvailable()) {
                     $args[$name] = $param->getDefaultValue();
                 } elseif ($param->allowsNull()) {
                     $args[$name] = null;
                 } else {
-                    $missing->add(new ConstraintViolation('This field is required.', 'This field is required.', [], null, $name, null));
+                    $refused->addAll(self::makeViolation(self::pathOf($path, $name), 'This field is required.')->getViolations());
                 }
 
                 $handled[] = $name;
             }
         }
 
-        if (count($missing) > 0) {
-            throw new ValidationException($missing);
-        }
-
-        $instance = $reflection->newInstanceArgs($args);
+        // Without its constructor's values there is no instance to put the other properties on, but they are
+        // still read, so that everything wrong with the request is said at once.
+        $instance = count($refused) === 0 ? $reflection->newInstanceArgs($args) : null;
 
         // Phase 2: remaining public non-readonly properties
         foreach ($reflection->getProperties(ReflectionProperty::IS_PUBLIC) as $property) {
@@ -128,17 +137,36 @@ abstract class RequestDto
                 continue;
             }
 
-            $found = static::findValue($name, $data);
+            $found = self::findValue($name, $data);
 
             if ($found === null) {
-                // Key absent — leave at declared default
+                // Key absent: the declared default stays. One declared without a default would be an Error
+                // the first time it is read, so it is null where it may be, and required where it may not.
+                if ($property->getType() === null || $property->hasDefaultValue()) {
+                    continue;
+                }
+                if (!$property->getType()->allowsNull()) {
+                    $refused->addAll(self::makeViolation(self::pathOf($path, $name), 'This field is required.')->getViolations());
+                } elseif ($instance !== null) {
+                    $instance->{$name} = null;
+                }
                 continue;
             }
 
             [$value] = $found;
-            $type    = $property->getType();
 
-            $instance->{$name} = static::coerceByType($value, $type, $property, $name);
+            try {
+                $value = self::coerceByType($value, $property->getType(), $property, self::pathOf($path, $name));
+                if ($instance !== null) {
+                    $instance->{$name} = $value;
+                }
+            } catch (ValidationException $e) {
+                $refused->addAll($e->getViolations());
+            }
+        }
+
+        if ($instance === null || count($refused) > 0) {
+            throw new ValidationException($refused);
         }
 
         return $instance;
@@ -176,7 +204,7 @@ abstract class RequestDto
                 try {
                     $decoded = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
                 } catch (\JsonException $e) {
-                    throw new InvalidArgumentException('Invalid JSON body: ' . $e->getMessage());
+                    throw new BadRequestException('The request body is not valid JSON: ' . $e->getMessage() . '.', $e);
                 }
                 if (is_array($decoded)) {
                     foreach ($decoded as $key => $value) {
@@ -217,7 +245,7 @@ abstract class RequestDto
      */
     private static function coerceParam(mixed $value, ReflectionParameter $param, string $path): mixed
     {
-        return static::coerceByType($value, $param->getType(), $param, $path);
+        return self::coerceByType($value, $param->getType(), $param, $path);
     }
 
     /**
@@ -255,7 +283,7 @@ abstract class RequestDto
                 return null;
             }
             // An explicit null is no more a value than an absent key; passed on, it is a TypeError and a 500.
-            throw static::makeViolation($path, 'This field is required.');
+            throw self::makeViolation($path, 'This field is required.');
         }
 
         $typeName = $type->getName();
@@ -263,35 +291,38 @@ abstract class RequestDto
         // Nested RequestDto — recursive
         if (is_subclass_of($typeName, self::class)) {
             if (!is_array($value)) {
-                throw static::makeViolation($path, 'Expected an object for nested DTO.');
+                throw self::makeViolation($path, 'This value must be an object.');
             }
-            return $typeName::instantiate($value);
+            return $typeName::instantiate($value, $path);
         }
 
         // BackedEnum
         if (is_subclass_of($typeName, BackedEnum::class)) {
             // tryFrom() is a TypeError for a value of another type than the enum's own.
             $value = (string) (new \ReflectionEnum($typeName))->getBackingType() === 'int'
-                ? static::coerceInt($value, $path)
-                : static::coerceString($value, $path);
+                ? self::coerceInt($value, $path)
+                : self::coerceString($value, $path);
             $enum  = $typeName::tryFrom($value);
             if ($enum === null) {
-                throw static::makeViolation($path, sprintf('Invalid value "%s" for enum %s.', $value, $typeName));
+                throw self::makeViolation($path, 'This value must be one of: ' . implode(', ', array_map(
+                    static fn (BackedEnum $case): string => (string) $case->value,
+                    $typeName::cases(),
+                )) . '.');
             }
             return $enum;
         }
 
         // DateTimeImmutable / DateTimeInterface
         if ($typeName === DateTimeImmutable::class || is_a($typeName, DateTimeInterface::class, true)) {
-            if (!is_string($value)) {
-                throw static::makeViolation($path, 'Expected an ISO 8601 date string.');
+            if (!is_string($value) || !self::isText($value)) {
+                throw self::makeViolation($path, 'Expected an ISO 8601 date string.');
             }
             $date = DateTimeImmutable::createFromFormat(DateTimeInterface::ATOM, $value);
             if ($date === false) {
                 try {
                     $date = new DateTimeImmutable($value);
                 } catch (\Exception) {
-                    throw static::makeViolation($path, 'Expected an ISO 8601 date string.');
+                    throw self::makeViolation($path, 'Expected an ISO 8601 date string.');
                 }
             }
             return $date;
@@ -302,37 +333,62 @@ abstract class RequestDto
             $castAttrs = $reflector->getAttributes(CastArray::class);
             if (!empty($castAttrs)) {
                 if (!is_array($value)) {
-                    throw static::makeViolation($path, 'Expected an array.');
+                    throw self::makeViolation($path, 'This value must be an array.');
                 }
                 $innerType = $castAttrs[0]->newInstance()->type;
                 if (is_subclass_of($innerType, self::class)) {
-                    return array_map(
-                        static fn(mixed $item) => $innerType::instantiate(is_array($item) ? $item : []),
-                        $value,
-                    );
+                    return self::coerceItems($value, $innerType, $path);
                 }
-                return $value;
+                return self::coerceArray($value, $path);
             }
-            return static::coerceArray($value, $path);
+            return self::coerceArray($value, $path);
         }
 
         return match ($typeName) {
-            'string' => static::coerceString($value, $path),
-            'int'    => static::coerceInt($value, $path),
-            'float'  => static::coerceFloat($value, $path),
-            'bool'   => static::coerceBool($value, $path),
+            'string' => self::coerceString($value, $path),
+            'int'    => self::coerceInt($value, $path),
+            'float'  => self::coerceFloat($value, $path),
+            'bool'   => self::coerceBool($value, $path),
             default  => $value,
         };
+    }
+
+    /**
+     * @param array<array-key, mixed> $items
+     * @param class-string<self>      $type
+     *
+     * @return array<array-key, self>
+     */
+    private static function coerceItems(array $items, string $type, string $path): array
+    {
+        $coerced = [];
+        $refused = new ConstraintViolationList();
+        foreach ($items as $key => $item) {
+            $at = sprintf('%s[%s]', $path, $key);
+            try {
+                $coerced[$key] = is_array($item) ? $type::instantiate($item, $at) : throw self::makeViolation($at, 'This value must be an object.');
+            } catch (ValidationException $e) {
+                $refused->addAll($e->getViolations());
+            }
+        }
+        if (count($refused) > 0) {
+            throw new ValidationException($refused);
+        }
+
+        return $coerced;
     }
 
     private static function coerceString(mixed $value, string $prop): string
     {
         if (is_array($value) || is_object($value)) {
-            throw static::makeViolation($prop, 'This value must be a string, array given.');
+            throw self::makeViolation($prop, 'This value must be a string, array given.');
         }
         $str = trim((string) $value);
+        if (!self::isText($str)) {
+            throw self::makeViolation($prop, 'This value has characters that are not text.');
+        }
         if (strlen($str) > 65535) {
-            throw static::makeViolation($prop, 'This value is too long (max 65535 characters).');
+            throw self::makeViolation($prop, 'This value is too long (max 65535 characters).');
         }
         return $str;
     }
@@ -340,23 +396,32 @@ abstract class RequestDto
     private static function coerceInt(mixed $value, string $prop): int
     {
         if (!is_scalar($value) || is_bool($value)) {
-            throw static::makeViolation($prop, 'This value must be an integer.');
+            throw self::makeViolation($prop, 'This value must be an integer.');
         }
         if (is_string($value) && !is_numeric($value)) {
-            throw static::makeViolation($prop, 'This value must be numeric to convert to integer.');
+            throw self::makeViolation($prop, 'This value must be numeric to convert to integer.');
         }
-        return intval($value);
+        $number = is_string($value) ? $value + 0 : $value;
+        // Outside this range the cast is not the number that was sent.
+        if (is_float($number) && !($number >= PHP_INT_MIN && $number < -(float) PHP_INT_MIN)) {
+            throw self::makeViolation($prop, 'This number is out of range.');
+        }
+        return intval($number);
     }
 
     private static function coerceFloat(mixed $value, string $prop): float
     {
         if (!is_scalar($value) || is_bool($value)) {
-            throw static::makeViolation($prop, 'This value must be a float.');
+            throw self::makeViolation($prop, 'This value must be a float.');
         }
         if (is_string($value) && !is_numeric($value)) {
-            throw static::makeViolation($prop, 'This value must be numeric to convert to float.');
+            throw self::makeViolation($prop, 'This value must be numeric to convert to float.');
         }
-        return floatval($value);
+        $number = floatval($value);
+        if (!is_finite($number)) {
+            throw self::makeViolation($prop, 'This number is out of range.');
+        }
+        return $number;
     }
 
     private static function coerceBool(mixed $value, string $prop): bool
@@ -367,11 +432,17 @@ abstract class RequestDto
         if (in_array($value, [false, 0, '0', 'false', 'no', 'off', ''], true)) {
             return false;
         }
-        throw static::makeViolation($prop, 'This value must be a boolean.');
+        throw self::makeViolation($prop, 'This value must be a boolean.');
     }
 
     private static function coerceArray(mixed $value, string $prop): array
     {
+        $text = [$value];
+        array_walk_recursive($text, static function (mixed $item) use ($prop): void {
+            if (is_string($item) && !self::isText($item)) {
+                throw self::makeViolation($prop, 'This value has characters that are not text.');
+            }
+        });
         if (is_array($value)) {
             return $value;
         }
@@ -381,7 +452,18 @@ abstract class RequestDto
         if (is_scalar($value)) {
             return [$value];
         }
-        throw static::makeViolation($prop, 'This value must be an array.');
+        throw self::makeViolation($prop, 'This value must be an array.');
+    }
+
+    /** A NUL byte or broken UTF-8 passes for a string in PHP; a database, a hash or a file name refuses it. */
+    private static function isText(string $value): bool
+    {
+        return !str_contains($value, "\0") && preg_match('//u', $value) === 1;
+    }
+
+    private static function pathOf(string $parent, string $name): string
+    {
+        return $parent === '' ? $name : $parent . '.' . $name;
     }
 
     private static function makeViolation(string $path, string $message): ValidationException

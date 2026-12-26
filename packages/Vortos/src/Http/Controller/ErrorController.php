@@ -229,8 +229,9 @@ class ErrorController implements ExceptionHandlerInterface
 
     private function wantsJson(Request $request): bool
     {
-        return $request->headers->get('Content-Type') === 'application/json'
-            || $request->headers->get('Accept') === 'application/json';
+        // "application/json; charset=utf-8" and "application/json, text/plain, */*" ask for JSON too.
+        return str_contains((string) $request->headers->get('Content-Type'), 'application/json')
+            || str_contains((string) $request->headers->get('Accept'), 'application/json');
     }
 
     private function safeTrace(\Throwable $e): array

@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace Vortos\Http\Tests\Request;
 
-use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Vortos\Http\Exception\BadRequestException;
 use Vortos\Http\Request;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Validation;
 use Vortos\Cqrs\Validation\ValidationException;
 use Vortos\Cqrs\Validation\VortosValidator;
+use Vortos\Http\Request\CastArray;
 use Vortos\Http\Request\RequestDto;
 
 final class RegisterUserRequestFixture extends RequestDto
@@ -54,6 +55,23 @@ final class RequiredFieldsFixture extends RequestDto
         public readonly SizeFixture $size = SizeFixture::Small,
         public readonly RankFixture $rank = RankFixture::First,
         public readonly ?\DateTimeImmutable $on = null,
+    ) {}
+}
+
+final class SeatFixture extends RequestDto
+{
+    public function __construct(public readonly int $row, public readonly ?string $note = null) {}
+}
+
+final class HallFixture extends RequestDto
+{
+    public string $title;
+    public ?string $motto;
+
+    public function __construct(
+        public readonly SeatFixture $best,
+        #[CastArray(SeatFixture::class)] public readonly array $seats = [],
+        public readonly float $price = 0.0,
     ) {}
 }
 
@@ -183,7 +201,7 @@ final class RequestDtoTest extends TestCase
     public function test_invalid_json_throws(): void
     {
         $request = Request::create('/test', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], '{invalid');
-        $this->expectException(InvalidArgumentException::class);
+        $this->expectException(BadRequestException::class);
         RegisterUserRequestFixture::fromRequest($request, $this->validator);
     }
 
@@ -240,6 +258,11 @@ final class RequestDtoTest extends TestCase
         yield 'a word for a number enum' => [['rank' => 'first'], 'rank'];
         yield 'a number for a word enum' => [['size' => 3], 'size'];
         yield 'words for a date' => [['on' => 'next to never'], 'on'];
+        yield 'a NUL byte in a string' => [['name' => "Al\0ice"], 'name'];
+        yield 'a NUL byte inside a list' => [['seats' => [['row' => "A\0"]]], 'seats'];
+        yield 'a NUL byte in a date' => [['on' => "2026-01-01\0"], 'on'];
+        yield 'a number too large to be one' => [['revision' => 1e30], 'revision'];
+        yield 'digits too many to be a number' => [['revision' => '99999999999999999999'], 'revision'];
     }
 
     /** @param array<string, mixed> $sent */
@@ -260,5 +283,52 @@ final class RequestDtoTest extends TestCase
 
         $this->assertNull($dto->note);
         $this->assertSame(RankFixture::First, $dto->rank);
+    }
+
+    /** @param array<string, mixed> $sent @return array<string, string[]> */
+    private function refusals(array $sent): array
+    {
+        try {
+            HallFixture::fromRequest($this->jsonRequest($sent), $this->validator);
+        } catch (ValidationException $e) {
+            return $e->getViolationMap();
+        }
+        $this->fail('It was accepted.');
+    }
+
+    public function test_everything_wrong_is_said_at_once_each_under_its_own_path(): void
+    {
+        $this->assertSame(
+            ['best.row', 'seats[0]', 'seats[1].row', 'seats[2].note', 'price', 'title'],
+            array_keys($this->refusals(['best' => ['row' => 'x'], 'seats' => ['A1', [], ['row' => 1, 'note' => []]], 'price' => 'free'])),
+        );
+        $this->assertSame(['best', 'title'], array_keys($this->refusals([])));
+        $this->assertSame(['title'], array_keys($this->refusals(['best' => ['row' => 1]])));
+    }
+
+    public function test_a_property_without_a_default_is_null_where_it_may_be(): void
+    {
+        $dto = HallFixture::fromRequest($this->jsonRequest(['best' => ['row' => 1], 'title' => 'Hall', 'seats' => [['row' => '2']]]), $this->validator);
+
+        $this->assertNull($dto->motto);
+        $this->assertSame(2, $dto->seats[0]->row);
+    }
+
+    public function test_an_enum_refusal_names_the_choices_and_no_class(): void
+    {
+        try {
+            RequiredFieldsFixture::fromRequest($this->jsonRequest(['name' => 'Alice', 'seats' => [], 'size' => 'huge']), $this->validator);
+            $this->fail('It was accepted.');
+        } catch (ValidationException $e) {
+            $this->assertSame(['size' => ['This value must be one of: small.']], $e->getViolationMap());
+        }
+    }
+
+    public function test_the_whole_range_of_whole_numbers_is_kept(): void
+    {
+        foreach ([PHP_INT_MAX, PHP_INT_MIN, (string) PHP_INT_MAX, 0, '-7', ' 12 '] as $number) {
+            $dto = RequiredFieldsFixture::fromRequest($this->jsonRequest(['name' => 'Alice', 'seats' => [], 'revision' => $number]), $this->validator);
+            $this->assertSame((int) $number, $dto->revision);
+        }
     }
 }
